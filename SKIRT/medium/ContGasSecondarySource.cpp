@@ -39,7 +39,7 @@ double ContGasSecondarySource::prepareLuminosities()
     int numCells = _ms->numCells();
     _Lv.resize(numCells);
     find<ParallelFactory>()->parallelDistributed()->call(numCells, [this](size_t firstIndex, size_t numIndices) {
-        const Array& dlambdav = _mix->emissionWavelengthGrid()->extdlambdav();
+        const Array& dlambdav = _mix->emissionWavelengthGrid()->dlambdav();
         for (size_t m = firstIndex; m != firstIndex + numIndices; ++m)
         {
             _Lv[m] = (_ms->continuumEmissionSpectrum(m, _h) * dlambdav).sum();

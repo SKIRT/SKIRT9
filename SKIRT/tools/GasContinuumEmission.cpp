@@ -4135,16 +4135,22 @@ namespace
                                                                   HI_fb_E_thresh, HI_fb_coeff, HI_fb_inv_dlogT);
     }
 
+    // Note: the tables labelled "HeI_fb_*" above hold the He II (He2+ recombination) free-bound data and the
+    // tables labelled "HeII_fb_*" hold the He I (He+ recombination) data. This was verified against NEBULAR 1.2
+    // and PyNeb (both based on Ercolano & Storey 2006; agreement to 1e-5 with the labels exchanged) and from the
+    // edge positions: the "HeI_fb_*" data show the He+ n=3 and n=4 edges at 2051 and 3646 A, while the
+    // "HeII_fb_*" data show the He I 2 3S edge at 2601 A. The functions below therefore use the swapped tables.
+
     double HeI_fb(double T, double w_angstrom)
     {
-        return HZ_fb_generic<HeI_fb_nTs, HeI_fb_nEs, HeI_fb_nthresh>(T, w_angstrom, HeI_fb_log_T, HeI_fb_E_ryd,
-                                                                     HeI_fb_E_thresh, HeI_fb_coeff, HeI_fb_inv_dlogT);
+        return HZ_fb_generic<HeII_fb_nTs, HeII_fb_nEs, HeII_fb_nthresh>(
+            T, w_angstrom, HeII_fb_log_T, HeII_fb_E_ryd, HeII_fb_E_thresh, HeII_fb_coeff, HeII_fb_inv_dlogT);
     }
 
     double HeII_fb(double T, double w_angstrom)
     {
-        return HZ_fb_generic<HeII_fb_nTs, HeII_fb_nEs, HeII_fb_nthresh>(
-            T, w_angstrom, HeII_fb_log_T, HeII_fb_E_ryd, HeII_fb_E_thresh, HeII_fb_coeff, HeII_fb_inv_dlogT);
+        return HZ_fb_generic<HeI_fb_nTs, HeI_fb_nEs, HeI_fb_nthresh>(T, w_angstrom, HeI_fb_log_T, HeI_fb_E_ryd,
+                                                                     HeI_fb_E_thresh, HeI_fb_coeff, HeI_fb_inv_dlogT);
     }
 
     // ===== Free-free =====
@@ -4287,6 +4293,63 @@ namespace
         return (A_nu > 0.0) ? h_cgs * x * A_nu / A_2q_HeII : 0.0;
     }
 
+    // ========== HeI two-photon (2 1S -> 1 1S), following NEBULAR (Schirmer 2016) ==========
+
+    // 2 1S -> 1 1S transition energy: 166277.44 cm^-1 (NIST); NEBULAR uses 4.79227e15 Hz instead,
+    // which its source code flags as uncertain; we adopt the NIST level energy
+    constexpr double nu_12_HeI = c_cgs * 166277.44;  // [Hz]
+    constexpr double A_2q_HeI = 51.3;                // total 2 1S -> 1 1S two-photon rate [s^-1] (Drake+ 1969)
+
+    // effective recombination coefficient to He I 2 1S (Ilmas & Nugis 1982), linear in T,
+    // clamped to the tabulated range 5000-20000 K
+    double HeI_2p_alpha(double T)
+    {
+        static const double Tv[4] = {5000., 10000., 15000., 20000.};
+        static const double av[4] = {7.64e-15, 5.43e-15, 4.06e-15, 3.99e-15};
+        if (T <= Tv[0]) return av[0];
+        if (T >= Tv[3]) return av[3];
+        int i = T < Tv[1] ? 0 : (T < Tv[2] ? 1 : 2);
+        double f = (T - Tv[i]) / (Tv[i + 1] - Tv[i]);
+        return av[i] + f * (av[i + 1] - av[i]);
+    }
+
+    // collisional 2s -> 2p rate coefficient following Pengelly & Seaton (1964) as implemented in
+    // NEBULAR (twophoton::q_20) for He I, for a collider with given mass and charge [cm^3 s^-1]
+    double HeI_2p_q20(double T, double ne, double mColl, double zColl)
+    {
+        const double mu = mColl * mHe_cgs / (mColl + mHe_cgs);
+        const double Dnl = zColl * zColl * 72.;  // (Zcoll/Znuc)^2 6 n^2 (n^2 - l^2 - l - 1) with Znuc = 1
+        const double v = std::sqrt(2. * kB_cgs * T / mu);
+        const double dE = 3.94135e-11 * 0.75;
+        const double cut1 = 2. * std::log10(1.12 * h_cgs / (2. * M_PI) * v / dE);
+        const double cut2 = 1.68 + std::log10(T / ne);
+        const double pre = 9.93e-6 * std::sqrt(mu / meCgs) * Dnl / std::sqrt(T);
+        const double base = 11.54 + std::log10(T * meCgs / (Dnl * mu));
+        const double q1 = pre * (base + cut1);
+        const double q2 = pre * (base + cut2);
+        if (q1 <= 0. && q2 <= 0.) return 0.;
+        if (q1 >= 0. && q2 >= 0.) return std::min(q1, q2);
+        return q1 <= 0. ? q2 : q1;
+    }
+
+    // effective two-photon rate including collisional de-excitation [cm^3 s^-1]
+    double HeI_2p_rate(double T, double ne, double nHII, double nHeII, double nHeIII)
+    {
+        double coll = ne * HeI_2p_q20(T, ne, meCgs, 1.) + nHII * HeI_2p_q20(T, ne, mHCgs, 1.)
+                      + nHeII * HeI_2p_q20(T, ne, mHe_cgs, 1.) + nHeIII * HeI_2p_q20(T, ne, mHe_cgs, 2.);
+        return HeI_2p_alpha(T) / (1. + coll / A_2q_HeI);
+    }
+
+    // spectral shape: fit by NEBULAR to the Drake, Victor & Dalgarno (1969) transition probabilities
+    double HeI_2p_gnu(double w_angstrom)
+    {
+        const double nu = c_cgs / (w_angstrom * angstrom);
+        if (nu >= nu_12_HeI) return 0.0;
+        const double x = nu / nu_12_HeI;
+        const double d2 = (x - 0.5) * (x - 0.5);
+        const double A_nu = 145.3 - 328.2 * d2 - 1274.6 * d2 * d2;
+        return (A_nu > 0.0) ? h_cgs * x * A_nu / A_2q_HeI : 0.0;
+    }
 }
 
 ////////////////////////////////////////////////////////////////////
@@ -4322,3 +4385,86 @@ double GasContinuumEmission::continuumLuminosity(double lambda_m, double T, doub
     // Convert to W/m: multiply by V [cm^3], 1e-7 [erg->W], 1e10 [A/m -> per m]
     return j_A * V_cm3 * 1e-7 * 1e10;  // [W/m]
 }
+
+////////////////////////////////////////////////////////////////////
+
+// ===== Recombination continuum only (free-bound + two-photon) =====
+
+double GasContinuumEmission::recombinationContinuumLuminosity(double lambda_m, double T, double ne, double nHII,
+                                                              double nHeII, double nHeIII, double V_cm3)
+{
+    if (T <= 0.0 || ne <= 0.0) return 0.0;
+
+    // Convert wavelength: m -> Angstrom
+    const double w = lambda_m * 1e10;
+    const double dnudw = c_cgs / (angstrom * w * w);  // dnu/dlambda [Hz/A]
+
+    // Free-bound emissivity per Hz, converted to per Angstrom [erg s^-1 A^-1 cm^-3]
+    double j_fb_nu = (HI_fb(T, w) * nHII + HeI_fb(T, w) * nHeII + HeII_fb(T, w) * nHeIII) * ne;
+
+    // Two-photon emissivity per Hz [erg s^-1 Hz^-1 cm^-3]
+    double j_2p_nu =
+        (HI_2p_rate(T, ne, nHII) * HI_2p_gnu(w) * nHII + HeII_2p_rate(T, ne, nHeIII) * HeII_2p_gnu(w) * nHeIII) * ne;
+
+    double j_A = (j_fb_nu + j_2p_nu) * dnudw;
+
+    // Convert to W/m: multiply by V [cm^3], 1e-7 [erg->W], 1e10 [A/m -> per m]
+    return j_A * V_cm3 * 1e-7 * 1e10;  // [W/m]
+}
+
+////////////////////////////////////////////////////////////////////
+
+// ===== Free-bound continuum for a single recombining species =====
+
+double GasContinuumEmission::freeBoundLuminosity(double lambda_m, double T, double ne, Species species, double nIon,
+                                                 double V_cm3)
+{
+    if (T <= 0.0 || ne <= 0.0 || nIon <= 0.0) return 0.0;
+    const double w = lambda_m * 1e10;
+    const double dnudw = c_cgs / (angstrom * w * w);
+    double gamma = 0.;
+    switch (species)
+    {
+        case Species::HI: gamma = HI_fb(T, w); break;
+        case Species::HeI: gamma = HeI_fb(T, w); break;
+        case Species::HeII: gamma = HeII_fb(T, w); break;
+    }
+    return gamma * nIon * ne * dnudw * V_cm3 * 1e-7 * 1e10;  // [W/m]
+}
+
+////////////////////////////////////////////////////////////////////
+
+// ===== Two-photon continuum for a single species =====
+
+double GasContinuumEmission::twoPhotonLuminosity(double lambda_m, double T, double ne, Species species, double nHII,
+                                                 double nHeII, double nHeIII, double V_cm3)
+{
+    if (T <= 0.0 || ne <= 0.0) return 0.0;
+    const double w = lambda_m * 1e10;
+    const double dnudw = c_cgs / (angstrom * w * w);
+    double j_nu = 0.;
+    switch (species)
+    {
+        case Species::HI: j_nu = HI_2p_rate(T, ne, nHII) * HI_2p_gnu(w) * nHII; break;
+        case Species::HeI: j_nu = HeI_2p_rate(T, ne, nHII, nHeII, nHeIII) * HeI_2p_gnu(w) * nHeII; break;
+        case Species::HeII: j_nu = HeII_2p_rate(T, ne, nHeIII) * HeII_2p_gnu(w) * nHeIII; break;
+    }
+    return j_nu * ne * dnudw * V_cm3 * 1e-7 * 1e10;  // [W/m]
+}
+
+////////////////////////////////////////////////////////////////////
+
+// ===== Free-free only, for a single ion species of given charge =====
+
+double GasContinuumEmission::freeFreeLuminosity(double lambda_m, double T, double ne, int Z, double nIon, double V_cm3)
+{
+    if (T <= 0.0 || ne <= 0.0 || nIon <= 0.0 || Z < 1) return 0.0;
+
+    // Free-free emissivity per Angstrom [erg s^-1 A^-1 cm^-3]
+    double j_ff_A = freeFree(T, lambda_m * 1e10, Z) * nIon * ne;
+
+    // Convert to W/m: multiply by V [cm^3], 1e-7 [erg->W], 1e10 [A/m -> per m]
+    return j_ff_A * V_cm3 * 1e-7 * 1e10;  // [W/m]
+}
+
+////////////////////////////////////////////////////////////////////
