@@ -66,7 +66,9 @@
     - H I: Balmer and Paschen series up to upper level 15, Brackett up to 12, Pfund and Humphreys
       up to 8;
     - He I: 24 strong lines (2945, 3188, 3614, 3889, 3965, 4026, 4388, 4471, 4713, 4922, 5016,
-      5048, 5876, 6678, 7065, 7281, 9464, 10830, 12527, 12785, 12968, 17003, 18685, 20581 Å);
+      5048, 5876, 6678, 7065, 7281, 9464, 10830, 12527, 12785, 12968, 17003, 18685, 20581 Å; these
+      are the conventional air-wavelength labels, the lines are emitted at their NIST vacuum
+      wavelengths, and other He I lines at their label converted to vacuum);
     - He II: lower level 2 up to upper level 6 (incl. 1640 Å), lower level 3 up to 8 (incl.
       4686 Å), lower level 4 up to 12 (incl. 5411 Å and the Pickering series), lower level 5 up to
       8.

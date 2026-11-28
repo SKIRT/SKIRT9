@@ -74,6 +74,26 @@ namespace
                                   4713., 4922.,  5016.,  5048.,  5876.,  6678.,  7065.,  7281.,
                                   9464., 10830., 12527., 12785., 12968., 17003., 18685., 20581.};
 
+    // vacuum wavelengths in Angstrom of the standard He I lines (same order as standardHeI): the
+    // g_k A_ki weighted mean of the Ritz wavelengths of the multiplet components in the NIST Atomic
+    // Spectra Database; the line index map only carries the conventional (air, rounded) labels
+    const double standardHeIVacuum[] = {2945.964, 3188.665, 3614.673, 3889.745, 3965.851, 4027.347,
+                                     4389.162, 4472.757, 4714.490, 4923.305, 5017.077, 5049.146,
+                                     5877.289, 6679.996, 7067.197, 7283.357, 9466.179, 10833.138,
+                                     12530.911, 12788.436, 12971.977, 17007.140, 18690.456, 20586.905};
+
+    // converts an air wavelength to vacuum (Morton 2000, ApJS 130, 403); wavelengths in Angstrom
+    double airToVacuum(double air)
+    {
+        double vac = air;
+        for (int i = 0; i != 3; ++i)
+        {
+            double s2 = 1e8 / (vac * vac);
+            vac = air * (1. + 8.34254e-5 + 2.406147e-2 / (130. - s2) + 1.5998e-4 / (38.9 - s2));
+        }
+        return vac;
+    }
+
     // relative wavelength tolerances for matching custom lines given by wavelength (nearest line) and
     // for identifying the standard He I lines (whose map wavelengths equal the labels above)
     constexpr double wavelengthTolerance = 2e-3;
@@ -198,7 +218,18 @@ void RecombinationSEDFamily::setupSelfBefore()
     {
         if (!selected[i]) continue;
         const auto& ml = all[i];
-        _lines.push_back({ml.cubeId, ml.index, ml.wavelength, ml.cubeId == 0 ? massH : massHe, ml.cubeId});
+        // He I map wavelengths are air labels: emit at the NIST vacuum wavelength for the standard
+        // lines, and at the label converted to vacuum for the others
+        double wavelength = ml.wavelength;
+        if (ml.cubeId == 1)
+        {
+            double label = ml.wavelength * 1e10;
+            wavelength = airToVacuum(label) * 1e-10;
+            for (size_t k = 0; k != sizeof(standardHeI) / sizeof(standardHeI[0]); ++k)
+                if (std::abs(label - standardHeI[k]) <= standardTolerance * standardHeI[k])
+                    wavelength = standardHeIVacuum[k] * 1e-10;
+        }
+        _lines.push_back({ml.cubeId, ml.index, wavelength, ml.cubeId == 0 ? massH : massHe, ml.cubeId});
         needCube[ml.cubeId] = true;
     }
     for (int c = 0; c != 3; ++c)
