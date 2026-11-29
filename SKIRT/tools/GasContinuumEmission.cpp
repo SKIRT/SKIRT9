@@ -10,36 +10,47 @@
 namespace
 {
     /* Static data tables for nebular continuum emission (free-bound, two-photon, free-free).
-     * Tabulation follows McClymont, Smith & Tacchella (2025).
+     * Built upon NEBULAR (Schirmer 2016) and McClymont, Smith & Tacchella (2025).
      *
-     * Free-bound: Ercolano & Storey (2006), via NEBULAR (Schirmer 2016).
-     * Two-photon: Hummer & Storey (1987).
+     * Free-bound: Ercolano & Storey (2006), MNRAS, 372, 1875.
+     * Two-photon: Hummer & Storey (1987), Nussbaumer & Schmutz (1984), Pengelly & Seaton (1964),
+     *             Ilmas & Nugis (1982), Drake, Victor & Dalgarno (1969), and CHIANTI 11 (Bray+ 2000).
      * Free-free Gaunt factors: van Hoof et al. (2014), MNRAS, 444, 420.
      *
      * Units: CGS. Energies in Rydbergs, temperatures in K (log10),
      * electron densities in cm^-3 (log10).
      */
 
-    // ===== Physical constants (CGS) =====
+    // ===== Physical constants (CODATA 2018 CGS) =====
     constexpr double h_cgs = 6.62607015e-27;                      // Planck constant [erg s]
     constexpr double c_cgs = 2.99792458e10;                       // Speed of light [cm/s]
     constexpr double kB_cgs = 1.380649e-16;                       // Boltzmann constant [erg/K]
     constexpr double eV_cgs = 1.602176634e-12;                    // eV in erg
-    constexpr double Ryd_cgs = 13.605693122994 * eV_cgs;          // Rydberg energy [erg]
-    constexpr double Ryd_K = Ryd_cgs / kB_cgs;                    // Rydberg energy in Kelvin
+    constexpr double Ryd_cgs = 13.605693122994 * eV_cgs;          // Infinite-mass Rydberg energy [erg]
+    constexpr double Ryd_K = Ryd_cgs / kB_cgs;                    // Infinite-mass Rydberg temperature [K]
     constexpr double angstrom = 1e-8;                             // Angstrom in cm
-    constexpr double E_w = h_cgs * c_cgs / (angstrom * Ryd_cgs);  // hc/(A Ry) [A Ry / Ry = dimensionless]
-    constexpr double mHCgs = 1.6735575e-24;                       // Hydrogen mass [g]
-    constexpr double mHe_cgs = 6.6464764e-24;                     // Helium-4 mass [g]
-    constexpr double meCgs = 9.1093837e-28;                       // Electron mass [g]
-    constexpr double ee_cgs = 4.8032047e-10;                      // Elementary charge [esu]
+    constexpr double E_w = h_cgs * c_cgs / (angstrom * Ryd_cgs);  // hc / (Angstrom * Ry_inf)
+    constexpr double mPCgs = 1.67262192369e-24;                   // Proton mass [g]
+    constexpr double mHCgs = 1.6735575e-24;                       // Hydrogen atom mass [g]
+    constexpr double mHe_cgs = 6.6464764e-24;                     // Helium-4 atom mass [g]
+    constexpr double meCgs = 9.1093837015e-28;                    // Electron mass [g]
+    constexpr double ee_cgs = 4.80320471257e-10;                  // Elementary charge [statC]
 
-    // Two-photon transition frequencies and rates
-    constexpr double nu_12_HI = c_cgs * 82258.9544;                // HI 2s->1s 2p transition frequency [Hz]
-    constexpr double nu_12_HeII = c_cgs * 329179.7623;             // HeII 2s->1s 2p frequency [Hz]
-    constexpr double Z6_HeII = 64.0 * 1.097373156e5 / 1.096788e5;  // Z^6 (R_Z/R_H) for HeII
-    constexpr double A_2q_HI = 8.2249;                             // HI 2s->1s two-photon rate [s^-1]
-    constexpr double A_2q_HeII = A_2q_HI * Z6_HeII;                // HeII 2s->1s two-photon rate [s^-1]
+    // Two-photon transition frequencies, radiative decay rates, and exact spectral integrals
+    constexpr double nu_12_HI = c_cgs * 82258.9544;     // NIST H I 2s_{1/2} -> 1s_{1/2} frequency [Hz]
+    constexpr double nu_12_HeII = c_cgs * 329179.7623;  // NIST He II 2s_{1/2} -> 1s_{1/2} frequency [Hz]
+    constexpr double mAlphaCgs = mHe_cgs - 2.0 * meCgs;
+    constexpr double Z6_HeII =
+        64.0 * (1.0 + meCgs / mPCgs) / (1.0 + meCgs / mAlphaCgs);  // Z^6 (R_HeII / R_HI) = 64.026082
+    constexpr double A_2q_HI = 8.2249;                             // H I 2s -> 1s two-photon rate [s^-1]
+    constexpr double A_2q_HeII = A_2q_HI * Z6_HeII;                // He II 2s -> 1s two-photon rate [s^-1]
+    constexpr double NS84_shape_norm = 8.226059185769;             // Exact 0.5 * int_0^1 A_NS84(x) dx [s^-1]
+
+    // NIST Lamb-shift (2S_{1/2} -> 2P_{1/2}) and fine-structure (2S_{1/2} -> 2P_{3/2}) splittings [Hz]
+    constexpr double dnu_2s2p_half_HI = 1.057845e9;
+    constexpr double dnu_2s2p_3half_HI = 9.911117e9;
+    constexpr double dnu_2s2p_half_HeII = 1.404113e10;
+    constexpr double dnu_2s2p_3half_HeII = 1.614520e11;
 
     // ========== HI free-bound (Ercolano & Storey 2006) ==========
 
@@ -4029,35 +4040,78 @@ namespace
     // Computation functions
     // ================================================================
 
-    // 4-point Lagrange interpolation
-    static inline double lagrange4(const double* x, const double* y, double xval)
+    // Centered 4-point (3rd-order) Lagrange interpolation on a uniform grid x[i] = x0 + i / inv_dx.
+    // Places interior points in the central sub-interval [x_{idx+1}, x_{idx+2}] with zero divisions.
+    static inline double lagrange4Uniform(const double* y, int n, double x0, double inv_dx, double xval)
     {
-        double result = 0.0;
-        for (int i = 0; i < 4; ++i)
-        {
-            double l = 1.0;
-            for (int j = 0; j < 4; ++j)
-                if (i != j) l *= (xval - x[j]) / (x[i] - x[j]);
-            result += y[i] * l;
-        }
-        return result;
+        const double pos = inv_dx * (xval - x0);
+        int idx = static_cast<int>(pos) - 1;
+        if (idx < 0) idx = 0;
+        if (idx > n - 4) idx = n - 4;
+        const double u = pos - static_cast<double>(idx);
+        const double u1 = u - 1.0;
+        const double u2 = u - 2.0;
+        const double u3 = u - 3.0;
+        return (-u1 * u2 * u3 * (1.0 / 6.0)) * y[idx] + (0.5 * u * u2 * u3) * y[idx + 1]
+               + (-0.5 * u * u1 * u3) * y[idx + 2] + (u * u1 * u2 * (1.0 / 6.0)) * y[idx + 3];
+    }
+
+    // Centered 4-point Lagrange interpolation along the row axis of a 2D [nRows][nCols] table.
+    template<int nCols>
+    static inline double lagrange4UniformCol(const double (*table)[nCols], int nRows, int col, double x0, double inv_dx,
+                                             double xval)
+    {
+        const double pos = inv_dx * (xval - x0);
+        int idx = static_cast<int>(pos) - 1;
+        if (idx < 0) idx = 0;
+        if (idx > nRows - 4) idx = nRows - 4;
+        const double u = pos - static_cast<double>(idx);
+        const double u1 = u - 1.0;
+        const double u2 = u - 2.0;
+        const double u3 = u - 3.0;
+        return (-u1 * u2 * u3 * (1.0 / 6.0)) * table[idx][col] + (0.5 * u * u2 * u3) * table[idx + 1][col]
+               + (-0.5 * u * u1 * u3) * table[idx + 2][col] + (u * u1 * u2 * (1.0 / 6.0)) * table[idx + 3][col];
     }
 
     // ===== Gaunt factor =====
 
     double gauntFactor(double log_gamma2, double log_u)
     {
-        if (log_gamma2 <= gfMinLogG || log_gamma2 >= gfMaxLogG || log_u <= gfMinLogU || log_u >= gfMaxLogU) return 0.0;
+        if (log_gamma2 < gfMinLogG || log_gamma2 > gfMaxLogG || log_u < gfMinLogU || log_u > gfMaxLogU)
+        {
+            return 0.0;
+        }
 
-        int i_g = static_cast<int>(gfInvStepDex * (log_gamma2 - gfMinLogG));
+        int i_g = static_cast<int>(gfInvStepDex * (log_gamma2 - gfMinLogG)) - 1;
+        if (i_g < 0) i_g = 0;
         if (i_g > gfBufG) i_g = gfBufG;
-        int i_u = static_cast<int>(gfInvStepDex * (log_u - gfMinLogU));
+
+        int i_u = static_cast<int>(gfInvStepDex * (log_u - gfMinLogU)) - 1;
+        if (i_u < 0) i_u = 0;
         if (i_u > gfBufU) i_u = gfBufU;
 
-        double gff_u[4];
-        for (int i = 0; i < 4; ++i) gff_u[i] = lagrange4(&gf_x_g[i_g], &gff_vH14[i_u + i][i_g], log_gamma2);
+        const double g = gfInvStepDex * (log_gamma2 - gf_x_g[i_g]);
+        const double g1 = g - 1.0;
+        const double g2 = g - 2.0;
+        const double g3 = g - 3.0;
+        const double wg0 = -g1 * g2 * g3 * (1.0 / 6.0);
+        const double wg1 = 0.5 * g * g2 * g3;
+        const double wg2 = -0.5 * g * g1 * g3;
+        const double wg3 = g * g1 * g2 * (1.0 / 6.0);
 
-        return lagrange4(&gf_x_u[i_u], gff_u, log_u);
+        double gff_u[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            const double* row = &gff_vH14[i_u + i][i_g];
+            gff_u[i] = wg0 * row[0] + wg1 * row[1] + wg2 * row[2] + wg3 * row[3];
+        }
+
+        const double u = gfInvStepDex * (log_u - gf_x_u[i_u]);
+        const double u1 = u - 1.0;
+        const double u2 = u - 2.0;
+        const double u3 = u - 3.0;
+        return (-u1 * u2 * u3 * (1.0 / 6.0)) * gff_u[0] + (0.5 * u * u2 * u3) * gff_u[1]
+               + (-0.5 * u * u1 * u3) * gff_u[2] + (u * u1 * u2 * (1.0 / 6.0)) * gff_u[3];
     }
 
     // ===== Generic free-bound (templated by table dimensions) =====
@@ -4067,64 +4121,62 @@ namespace
                                        const double (&E_ryd)[nEs], const double (&E_thresh)[nthresh],
                                        const double (&coeff)[nTs][nEs], double inv_dlogT)
     {
-        const double E = E_w / w_angstrom;  // Energy [Ryd]
-        if (E <= E_ryd[0]) return 0.0;      // Below minimum energy
-        const double logT = std::log10(T);
+        const double E = E_w / w_angstrom;                   // Photon energy [Ryd]
+        if (E < E_ryd[0] || E > E_ryd[nEs - 1]) return 0.0;  // Outside tabulated Case B range
 
-        // Temperature interpolation
-        int i_L_T = 0;
-        double frac_R_T = 0.0;
-        if (logT >= log_T[nTs - 1])
-        {
-            i_L_T = nTs - 2;
-            frac_R_T = 1.0;
-        }
-        else if (logT > log_T[0])
-        {
-            i_L_T = static_cast<int>(inv_dlogT * (logT - log_T[0]));
-            frac_R_T = inv_dlogT * (logT - log_T[0]) - static_cast<double>(i_L_T);
-        }
+        const double logT = min(max(std::log10(T), log_T[0]), log_T[nTs - 1]);
 
-        // Energy interpolation
-        int i_L_E = 0;
-        double frac_R_E = 0.0;
-        if (E >= E_ryd[nEs - 1])
+        // E_thresh stores (block_start, block_end) pairs for each continuous block between series
+        // limits in Ercolano & Storey (2006). Binary-search the block_start entries E_thresh[2*b]
+        // so that every point in block b is rescaled solely with respect to E_thresh[2*b] and
+        // never interpolated across a series discontinuity.
+        constexpr int nBlocks = nthresh / 2;
+        int lo_b = 0;
+        int hi_b = nBlocks - 1;
+        while (lo_b < hi_b)
         {
-            i_L_E = nEs - 2;
-            frac_R_E = 1.0;
-        }
-        else
-        {
-            while (E >= E_ryd[i_L_E + 1])
+            const int mid = (lo_b + hi_b + 1) >> 1;
+            if (E >= E_thresh[2 * mid])
             {
-                i_L_E++;
+                lo_b = mid;
             }
-            frac_R_E = (E - E_ryd[i_L_E]) / (E_ryd[i_L_E + 1] - E_ryd[i_L_E]);
-        }
-
-        const int i_R_T = i_L_T + 1, i_R_E = i_L_E + 1;
-        const double frac_L_T = 1.0 - frac_R_T, frac_L_E = 1.0 - frac_R_E;
-
-        // 2D linear interpolation
-        const double alpha = frac_L_T * (frac_L_E * coeff[i_L_T][i_L_E] + frac_R_E * coeff[i_L_T][i_R_E])
-                             + frac_R_T * (frac_L_E * coeff[i_R_T][i_L_E] + frac_R_E * coeff[i_R_T][i_R_E]);
-
-        // Find nearest threshold below E
-        int i_thresh = 0;
-        if (E >= E_thresh[nthresh - 1])
-        {
-            i_thresh = nthresh - 1;
-        }
-        else
-        {
-            while (E >= E_thresh[i_thresh + 1])
+            else
             {
-                i_thresh++;
+                hi_b = mid - 1;
+            }
+        }
+        const double E_block_start = E_thresh[2 * lo_b];
+        const double E_block_end = E_thresh[2 * lo_b + 1];
+        const double E_interp = min(E, E_block_end);
+
+        // Binary-search E_ryd for E_interp within the active continuous block
+        int lo_e = 0;
+        int hi_e = nEs - 1;
+        while (lo_e < hi_e)
+        {
+            const int mid = (lo_e + hi_e + 1) >> 1;
+            if (E_interp >= E_ryd[mid])
+            {
+                lo_e = mid;
+            }
+            else
+            {
+                hi_e = mid - 1;
             }
         }
 
-        const double dT = (E - E_thresh[i_thresh]) * Ryd_K;            // Energy interval [K]
-        const double cf = 1e34 * T * std::sqrt(T) * std::exp(dT / T);  // Conversion factor
+        double alpha = lagrange4UniformCol(coeff, nTs, lo_e, log_T[0], inv_dlogT, logT);
+        if (E_interp > E_ryd[lo_e] && lo_e + 1 < nEs)
+        {
+            const double alpha_R = lagrange4UniformCol(coeff, nTs, lo_e + 1, log_T[0], inv_dlogT, logT);
+            const double frac_R_E = (E_interp - E_ryd[lo_e]) / (E_ryd[lo_e + 1] - E_ryd[lo_e]);
+            alpha += frac_R_E * (alpha_R - alpha);
+        }
+        if (alpha <= 0.0) return 0.0;
+
+        const double dT = (E - E_block_start) * Ryd_K;  // Energy above series limit [K]
+        if (dT > 700.0 * T) return 0.0;
+        const double cf = 1e34 * T * std::sqrt(T) * std::exp(dT / T);
 
         return alpha / cf;
     }
@@ -4160,13 +4212,14 @@ namespace
         // Free-free coefficient:  j_ff = ff_prefactor * Z^2 * g_ff * exp(-u) / sqrt(T) / w^2
         // where u = hc / (w * kB * T) with w in Angstroms
         // ff_prefactor = 2 * (4e^2/mc)^2 * h / Angstrom * sqrt(pi * Ry / (27 kB))
-        // This gives emissivity in [erg s^-1 Hz^-1 cm^3] per ne per nion
+        // This gives emissivity per Angstrom in [erg s^-1 A^-1 cm^3] per ne per nion
 
         constexpr double e2_mc = 4.0 * ee_cgs * ee_cgs / (meCgs * c_cgs);
         constexpr double Ry_kB = Ryd_cgs / kB_cgs;
         static const double ff_prefactor = 2.0 * e2_mc * e2_mc * h_cgs / angstrom * std::sqrt(M_PI * Ry_kB / 27.0);
 
         const double u = h_cgs * c_cgs / (w_angstrom * angstrom * kB_cgs * T);
+        if (u > 700.0) return 0.0;
         const double log_u = std::log10(u);
         const double log_gamma2 = std::log10(static_cast<double>(Z * Z) * Ry_kB / T);
 
@@ -4177,95 +4230,101 @@ namespace
                / (std::sqrt(T) * w_angstrom * w_angstrom);
     }
 
-    // ===== Two-photon rate =====
+    // ===== Two-photon rate (hydrogenic H I and He II) =====
+
+    // Exact Maxwell-averaged Pengelly & Seaton (1964, MNRAS, 127, 165) collisional 2s_{1/2} -> 2p_{1/2,3/2}
+    // rate coefficient q_{20} [cm^3 s^-1] for a hydrogenic target (mTarget, zNuc) colliding with (mColl, zColl).
+    // Fixes three issues inherited from NEBULAR 1.2 (twophoton::q_20):
+    //   1. Uses the actual 2s_{1/2}-2p_{1/2} Lamb shift (dnu_half) and 2s_{1/2}-2p_{3/2} fine-structure
+    //      splitting (dnu_3half) rather than the 1s-2p Lyman-alpha energy (0.75 Ry).
+    //   2. Bounds the impact parameter by min(R_{c,1}, R_Debye) and clamps negative dipole Born logs to 0
+    //      rather than falling back to the un-cutoff Debye rate when R_{c,1} < R_0.
+    //   3. Applies the proper (Z_coll / Z_nuc)^2 dipole factor D_{20} = 72 (Z_coll / Z_nuc)^2.
+    static inline double HZ_2p_q20_ps64(double T, double logT, double logne, double mTarget, double zNuc,
+                                        double dnu_half, double dnu_3half, double mColl, double zColl)
+    {
+        constexpr double ps_prefac = 9.9346588082e-6;  // (ln 10 / 2) * sqrt(2 pi hbar^4 / (k_B m_e^3))
+        constexpr double ps_base_c = 11.5380628560;    // log10(2 k_B m_e exp(1 - gamma_E) / hbar^2)
+        constexpr double ps_debye_c = 1.6784826174;    // 2 log10(sqrt(k_B / (4 pi e^2)))
+        constexpr double ps_adiab_c = 0.8414059632;    // 2 exp(-3 gamma_E / 2) Maxwellian cutoff factor
+
+        const double mu = mColl * mTarget / (mColl + mTarget);
+        const double zRatio = zColl / zNuc;
+        const double D_tot = 72.0 * zRatio * zRatio;
+        const double D_half = (1.0 / 3.0) * D_tot;
+        const double D_3half = (2.0 / 3.0) * D_tot;
+
+        const double base = ps_base_c + logT + std::log10(meCgs / (D_tot * mu));
+        const double rcut_debye = ps_debye_c + logT - logne;
+
+        const double v_th = std::sqrt(2.0 * kB_cgs * T / mu);
+        const double rcut_half = min(2.0 * std::log10(ps_adiab_c * v_th / (2.0 * M_PI * dnu_half)), rcut_debye);
+        const double rcut_3half = min(2.0 * std::log10(ps_adiab_c * v_th / (2.0 * M_PI * dnu_3half)), rcut_debye);
+
+        const double q_scale = ps_prefac * std::sqrt(mu / (meCgs * T));
+        return q_scale * (D_half * max(0.0, base + rcut_half) + D_3half * max(0.0, base + rcut_3half));
+    }
 
     template<int nTs, int nEs>
-    static inline double HZ_2p_rate_generic(double T, double ne, double nion, const double (&log_T)[nTs],
-                                            const double (&log_ne)[nEs], const double (&alpha_eff)[nTs][nEs],
-                                            double inv_dlogT, double inv_dlogne, double nu_12, double A_2q, double mNuc)
+    static inline double HZ_2p_rate_generic(double T, double ne, double nHII, double nHeII, double nHeIII,
+                                            const double (&log_T)[nTs], const double (&log_ne)[nEs],
+                                            const double (&alpha_eff)[nTs][nEs], double inv_dlogT, double inv_dlogne,
+                                            double A_2q, double mTarget, double zNuc, double dnu_half, double dnu_3half)
     {
-        const double logT = std::log10(T), logne = std::log10(ne > 1.0 ? ne : 1.0);
+        const double logT_raw = std::log10(T);
+        const double logne_raw = std::log10(max(ne, 1.0e-30));
 
-        // Temperature interpolation
-        int i_L_T = 0;
-        double frac_R_T = 0.0;
-        if (logT >= log_T[nTs - 1])
-        {
-            i_L_T = nTs - 2;
-            frac_R_T = 1.0;
-        }
-        else if (logT > log_T[0])
-        {
-            i_L_T = static_cast<int>(inv_dlogT * (logT - log_T[0]));
-            frac_R_T = inv_dlogT * (logT - log_T[0]) - static_cast<double>(i_L_T);
-        }
+        const double logT_tab = min(max(logT_raw, log_T[0]), log_T[nTs - 1]);
+        const double logne_tab = min(max(logne_raw, log_ne[0]), log_ne[nEs - 1]);
 
-        // Density interpolation
-        int i_L_ne = 0;
-        double frac_R_ne = 0.0;
-        if (logne >= log_ne[nEs - 1])
-        {
-            i_L_ne = nEs - 2;
-            frac_R_ne = 1.0;
-        }
-        else if (logne > log_ne[0])
-        {
-            i_L_ne = static_cast<int>(inv_dlogne * (logne - log_ne[0]));
-            frac_R_ne = inv_dlogne * (logne - log_ne[0]) - static_cast<double>(i_L_ne);
-        }
+        // Centered 2D 3rd-order Lagrange interpolation of log10(alpha_eff)
+        int i_T = static_cast<int>(inv_dlogT * (logT_tab - log_T[0])) - 1;
+        if (i_T < 0) i_T = 0;
+        if (i_T > nTs - 4) i_T = nTs - 4;
 
-        const int i_R_T = i_L_T + 1, i_R_ne = i_L_ne + 1;
-        const double frac_L_T = 1.0 - frac_R_T, frac_L_ne = 1.0 - frac_R_ne;
-
-        // 2D linear interpolation in log space
-        const double alpha_exp =
-            frac_L_T * (frac_L_ne * alpha_eff[i_L_T][i_L_ne] + frac_R_ne * alpha_eff[i_L_T][i_R_ne])
-            + frac_R_T * (frac_L_ne * alpha_eff[i_R_T][i_L_ne] + frac_R_ne * alpha_eff[i_R_T][i_R_ne]);
+        double a_row[4];
+        for (int k = 0; k < 4; ++k)
+        {
+            a_row[k] = lagrange4Uniform(alpha_eff[i_T + k], nEs, log_ne[0], inv_dlogne, logne_tab);
+        }
+        const double uT = inv_dlogT * (logT_tab - log_T[i_T]);
+        const double u1 = uT - 1.0;
+        const double u2 = uT - 2.0;
+        const double u3 = uT - 3.0;
+        const double alpha_exp = (-u1 * u2 * u3 * (1.0 / 6.0)) * a_row[0] + (0.5 * uT * u2 * u3) * a_row[1]
+                                 + (-0.5 * uT * u1 * u3) * a_row[2] + (uT * u1 * u2 * (1.0 / 6.0)) * a_row[3];
         const double alpha = std::pow(10.0, alpha_exp);
 
-        // Collisional de-excitation (Pengelly & Seaton 1964)
-        const double muE = meCgs * mNuc / (meCgs + mNuc);
-        const double muP = mHCgs * mNuc / (mHCgs + mNuc);
-        const double pre1 = 2.0 * std::log10(1.12 / (2.0 * M_PI * nu_12)) + std::log10(2.0 * kB_cgs);
-        const double cut1_e = pre1 - std::log10(muE);
-        const double cut1_p = pre1 - std::log10(muP);
-        constexpr double n_qn = 2.0, l_qn = 0.0;
-        const double Dnl = 6.0 * n_qn * n_qn * (n_qn * n_qn - l_qn * l_qn - l_qn - 1.0);  // = 72
+        // Sum Pengelly & Seaton (1964) l-changing de-excitation across e-, H+, He+, and He2+
+        double coll = ne * HZ_2p_q20_ps64(T, logT_raw, logne_raw, mTarget, zNuc, dnu_half, dnu_3half, meCgs, 1.0);
+        if (nHII > 0.0)
+        {
+            coll += nHII * HZ_2p_q20_ps64(T, logT_raw, logne_raw, mTarget, zNuc, dnu_half, dnu_3half, mPCgs, 1.0);
+        }
+        if (nHeII > 0.0)
+        {
+            coll += nHeII * HZ_2p_q20_ps64(T, logT_raw, logne_raw, mTarget, zNuc, dnu_half, dnu_3half, mHe_cgs, 1.0);
+        }
+        if (nHeIII > 0.0)
+        {
+            coll += nHeIII * HZ_2p_q20_ps64(T, logT_raw, logne_raw, mTarget, zNuc, dnu_half, dnu_3half, mAlphaCgs, 2.0);
+        }
 
-        const double q0sqrtT_e = 9.93e-6 * std::sqrt(muE / meCgs) * Dnl;
-        const double q0sqrtT_p = 9.93e-6 * std::sqrt(muP / meCgs) * Dnl;
-        const double qnologT_e = 11.54 + std::log10(meCgs / (Dnl * muE));
-        const double qnologT_p = 11.54 + std::log10(meCgs / (Dnl * muP));
-
-        const double logT2 = 2.0 * logT;
-        const double inv_sqrtT = 1.0 / std::sqrt(T);
-        const double cut2 = 1.68 - logne;
-
-        auto minpos = [](double a, double b) -> double {
-            if (a < 0.0) return (b > 0.0) ? b : 0.0;
-            if (b < 0.0) return a;
-            return (a < b) ? a : b;
-        };
-
-        const double q0_e = q0sqrtT_e * inv_sqrtT;
-        const double q0_p = q0sqrtT_p * inv_sqrtT;
-        const double q_e = minpos(q0_e * (qnologT_e + logT2 + cut1_e), q0_e * (qnologT_e + logT2 + cut2));
-        const double q_p = minpos(q0_p * (qnologT_p + logT2 + cut1_p), q0_p * (qnologT_p + logT2 + cut2));
-
-        return alpha * A_2q / (A_2q + q_e * ne + q_p * nion);
+        return alpha * A_2q / (A_2q + coll);
     }
 
-    double HI_2p_rate(double T, double ne, double nHII)
+    double HI_2p_rate(double T, double ne, double nHII, double nHeII, double nHeIII)
     {
-        return HZ_2p_rate_generic<HI_2p_nTs, HI_2p_nEs>(T, ne, nHII, HI_2p_log_T, HI_2p_log_ne, HI_2p_alpha_eff,
-                                                        HI_2p_inv_dlogT, HI_2p_inv_dlogne, nu_12_HI, A_2q_HI, mHCgs);
+        return HZ_2p_rate_generic<HI_2p_nTs, HI_2p_nEs>(T, ne, nHII, nHeII, nHeIII, HI_2p_log_T, HI_2p_log_ne,
+                                                        HI_2p_alpha_eff, HI_2p_inv_dlogT, HI_2p_inv_dlogne, A_2q_HI,
+                                                        mHCgs, 1.0, dnu_2s2p_half_HI, dnu_2s2p_3half_HI);
     }
 
-    double HeII_2p_rate(double T, double ne, double nHeIII)
+    double HeII_2p_rate(double T, double ne, double nHII, double nHeII, double nHeIII)
     {
-        return HZ_2p_rate_generic<HeII_2p_nTs, HeII_2p_nEs>(T, ne, nHeIII, HeII_2p_log_T, HeII_2p_log_ne,
-                                                            HeII_2p_alpha_eff, HeII_2p_inv_dlogT, HeII_2p_inv_dlogne,
-                                                            nu_12_HeII, A_2q_HeII, mHe_cgs);
+        return HZ_2p_rate_generic<HeII_2p_nTs, HeII_2p_nEs>(
+            T, ne, nHII, nHeII, nHeIII, HeII_2p_log_T, HeII_2p_log_ne, HeII_2p_alpha_eff, HeII_2p_inv_dlogT,
+            HeII_2p_inv_dlogne, A_2q_HeII, mHe_cgs, 2.0, dnu_2s2p_half_HeII, dnu_2s2p_3half_HeII);
     }
 
     // ===== Two-photon spectral shape =====
@@ -4278,7 +4337,7 @@ namespace
         const double y = x * (1.0 - x);
         const double y_p8 = std::pow(4.0 * y, 0.8);
         const double A_nu = 202.0 * (y * (1.0 - y_p8) + 0.88 * std::pow(y, 1.53) * y_p8);
-        return (A_nu > 0.0) ? h_cgs * x * A_nu / A_2q_HI : 0.0;
+        return (A_nu > 0.0) ? h_cgs * x * (A_nu / NS84_shape_norm) : 0.0;
     }
 
     double HeII_2p_gnu(double w_angstrom)
@@ -4288,59 +4347,53 @@ namespace
         const double x = nu / nu_12_HeII;
         const double y = x * (1.0 - x);
         const double y_p8 = std::pow(4.0 * y, 0.8);
-        const double C_HeII = 202.0 * Z6_HeII;
-        const double A_nu = C_HeII * (y * (1.0 - y_p8) + 0.88 * std::pow(y, 1.53) * y_p8);
-        return (A_nu > 0.0) ? h_cgs * x * A_nu / A_2q_HeII : 0.0;
+        const double A_nu = 202.0 * (y * (1.0 - y_p8) + 0.88 * std::pow(y, 1.53) * y_p8);
+        return (A_nu > 0.0) ? h_cgs * x * (A_nu / NS84_shape_norm) : 0.0;
     }
 
-    // ========== HeI two-photon (2 1S -> 1 1S), following NEBULAR (Schirmer 2016) ==========
+    // ========== HeI two-photon (2 1S -> 1 1S) ==========
 
-    // 2 1S -> 1 1S transition energy: 166277.44 cm^-1 (NIST); NEBULAR uses 4.79227e15 Hz instead,
-    // which its source code flags as uncertain; we adopt the NIST level energy
-    constexpr double nu_12_HeI = c_cgs * 166277.44;  // [Hz]
-    constexpr double A_2q_HeI = 51.3;                // total 2 1S -> 1 1S two-photon rate [s^-1] (Drake+ 1969)
+    // 2 1S -> 1 1S transition energy: 166277.4401 cm^-1 (NIST); NEBULAR uses 4.79227e15 Hz instead,
+    // which its source code flags as uncertain; we adopt the NIST level energy.
+    constexpr double nu_12_HeI = c_cgs * 166277.4401;     // [Hz]
+    constexpr double A_2q_HeI = 51.3;                     // total 2 1S -> 1 1S two-photon rate [s^-1] (Drake+ 1969)
+    constexpr double DVD69_shape_norm = 51.152089086801;  // Exact 0.5 * int_0^1 max(0, A_DVD69(x)) dx [s^-1]
 
-    // effective recombination coefficient to He I 2 1S (Ilmas & Nugis 1982), linear in T,
-    // clamped to the tabulated range 5000-20000 K
+    // Effective recombination coefficient to He I 2 1S (Ilmas & Nugis 1982; Golovatyj+ 1997),
+    // log-log power-law interpolated across 5000-20000 K and clamped outside that range.
     double HeI_2p_alpha(double T)
     {
-        static const double Tv[4] = {5000., 10000., 15000., 20000.};
-        static const double av[4] = {7.64e-15, 5.43e-15, 4.06e-15, 3.99e-15};
-        if (T <= Tv[0]) return av[0];
-        if (T >= Tv[3]) return av[3];
-        int i = T < Tv[1] ? 0 : (T < Tv[2] ? 1 : 2);
-        double f = (T - Tv[i]) / (Tv[i + 1] - Tv[i]);
-        return av[i] + f * (av[i + 1] - av[i]);
+        static const double logTv[4] = {3.698970004336, 4.0, 4.176091259056, 4.301029995664};
+        static const double logAv[4] = {-14.1169066414, -14.2652001694, -14.3914739689, -14.3990271027};
+        if (T <= 5000.0) return 7.64e-15;
+        if (T >= 20000.0) return 3.99e-15;
+        const double logT = std::log10(T);
+        const int i = (logT < logTv[1]) ? 0 : ((logT < logTv[2]) ? 1 : 2);
+        const double f = (logT - logTv[i]) / (logTv[i + 1] - logTv[i]);
+        return std::pow(10.0, logAv[i] + f * (logAv[i + 1] - logAv[i]));
     }
 
-    // collisional 2s -> 2p rate coefficient following Pengelly & Seaton (1964) as implemented in
-    // NEBULAR (twophoton::q_20) for He I, for a collider with given mass and charge [cm^3 s^-1]
-    double HeI_2p_q20(double T, double ne, double mColl, double zColl)
+    // Case B collisional depopulation rate coefficient q_e(He I 2 1S) [cm^3 s^-1] from CHIANTI 11.0.2
+    // (he_1 R-matrix data of Bray et al. 2000; see Osterbrock & Ferland 2006, Sect. 4.3).
+    // Because He I is non-hydrogenic (E_{2 1P} - E_{2 1S} = 0.602 eV), proton/ion l-mixing is
+    // adiabatic and negligible at nebular temperatures, while in Case B (584.3 A optically thick)
+    // 2 1S is depopulated by electron spin-exchange collisions to 2 3S, 2 3P, n>=3 triplets, and 1 1S
+    // (n_crit ~ 1.6e8 cm^-3 at 10^4 K, replacing the ~1.4e4 cm^-3 bug in NEBULAR 1.2).
+    double HeI_2p_qe_caseB(double T)
     {
-        const double mu = mColl * mHe_cgs / (mColl + mHe_cgs);
-        const double Dnl = zColl * zColl * 72.;  // (Zcoll/Znuc)^2 6 n^2 (n^2 - l^2 - l - 1) with Znuc = 1
-        const double v = std::sqrt(2. * kB_cgs * T / mu);
-        const double dE = 3.94135e-11 * 0.75;
-        const double cut1 = 2. * std::log10(1.12 * h_cgs / (2. * M_PI) * v / dE);
-        const double cut2 = 1.68 + std::log10(T / ne);
-        const double pre = 9.93e-6 * std::sqrt(mu / meCgs) * Dnl / std::sqrt(T);
-        const double base = 11.54 + std::log10(T * meCgs / (Dnl * mu));
-        const double q1 = pre * (base + cut1);
-        const double q2 = pre * (base + cut2);
-        if (q1 <= 0. && q2 <= 0.) return 0.;
-        if (q1 >= 0. && q2 >= 0.) return std::min(q1, q2);
-        return q1 <= 0. ? q2 : q1;
+        static const double logQe[9] = {-6.432258, -6.444023, -6.437909, -6.449905, -6.498381,
+                                        -6.582865, -6.707676, -6.882856, -7.103038};
+        const double logT = min(max(std::log10(T), 3.0), 5.0);
+        return std::pow(10.0, lagrange4Uniform(logQe, 9, 3.0, 4.0, logT));
     }
 
-    // effective two-photon rate including collisional de-excitation [cm^3 s^-1]
-    double HeI_2p_rate(double T, double ne, double nHII, double nHeII, double nHeIII)
+    // Effective He I two-photon rate including Case B collisional depopulation [cm^3 s^-1]
+    double HeI_2p_rate(double T, double ne)
     {
-        double coll = ne * HeI_2p_q20(T, ne, meCgs, 1.) + nHII * HeI_2p_q20(T, ne, mHCgs, 1.)
-                      + nHeII * HeI_2p_q20(T, ne, mHe_cgs, 1.) + nHeIII * HeI_2p_q20(T, ne, mHe_cgs, 2.);
-        return HeI_2p_alpha(T) / (1. + coll / A_2q_HeI);
+        return HeI_2p_alpha(T) * A_2q_HeI / (A_2q_HeI + ne * HeI_2p_qe_caseB(T));
     }
 
-    // spectral shape: fit by NEBULAR to the Drake, Victor & Dalgarno (1969) transition probabilities
+    // Spectral shape: fit to Drake, Victor & Dalgarno (1969) normalized so int_0^{nu_12} g_nu dnu = h nu_12
     double HeI_2p_gnu(double w_angstrom)
     {
         const double nu = c_cgs / (w_angstrom * angstrom);
@@ -4348,7 +4401,7 @@ namespace
         const double x = nu / nu_12_HeI;
         const double d2 = (x - 0.5) * (x - 0.5);
         const double A_nu = 145.3 - 328.2 * d2 - 1274.6 * d2 * d2;
-        return (A_nu > 0.0) ? h_cgs * x * A_nu / A_2q_HeI : 0.0;
+        return (A_nu > 0.0) ? h_cgs * x * (A_nu / DVD69_shape_norm) : 0.0;
     }
 }
 
@@ -4375,8 +4428,9 @@ double GasContinuumEmission::continuumLuminosity(double lambda_m, double T, doub
 
     // Two-photon emissivity: g_nu has units [erg] (per Hz), rate is [cm^3 s^-1]
     // product = rate * g_nu * nion * ne -> [erg s^-1 Hz^-1 cm^-3]
-    double j_2p_nu =
-        (HI_2p_rate(T, ne, nHII) * HI_2p_gnu(w) * nHII + HeII_2p_rate(T, ne, nHeIII) * HeII_2p_gnu(w) * nHeIII) * ne;
+    double j_2p_nu = (HI_2p_rate(T, ne, nHII, nHeII, nHeIII) * HI_2p_gnu(w) * nHII
+                      + HeII_2p_rate(T, ne, nHII, nHeII, nHeIII) * HeII_2p_gnu(w) * nHeIII)
+                     * ne;
     double j_2p_A = j_2p_nu * dnudw;
 
     // Total emissivity per Angstrom [erg s^-1 A^-1 cm^-3]
@@ -4403,8 +4457,9 @@ double GasContinuumEmission::recombinationContinuumLuminosity(double lambda_m, d
     double j_fb_nu = (HI_fb(T, w) * nHII + HeI_fb(T, w) * nHeII + HeII_fb(T, w) * nHeIII) * ne;
 
     // Two-photon emissivity per Hz [erg s^-1 Hz^-1 cm^-3]
-    double j_2p_nu =
-        (HI_2p_rate(T, ne, nHII) * HI_2p_gnu(w) * nHII + HeII_2p_rate(T, ne, nHeIII) * HeII_2p_gnu(w) * nHeIII) * ne;
+    double j_2p_nu = (HI_2p_rate(T, ne, nHII, nHeII, nHeIII) * HI_2p_gnu(w) * nHII
+                      + HeII_2p_rate(T, ne, nHII, nHeII, nHeIII) * HeII_2p_gnu(w) * nHeIII)
+                     * ne;
 
     double j_A = (j_fb_nu + j_2p_nu) * dnudw;
 
@@ -4445,9 +4500,9 @@ double GasContinuumEmission::twoPhotonLuminosity(double lambda_m, double T, doub
     double j_nu = 0.;
     switch (species)
     {
-        case Species::HI: j_nu = HI_2p_rate(T, ne, nHII) * HI_2p_gnu(w) * nHII; break;
-        case Species::HeI: j_nu = HeI_2p_rate(T, ne, nHII, nHeII, nHeIII) * HeI_2p_gnu(w) * nHeII; break;
-        case Species::HeII: j_nu = HeII_2p_rate(T, ne, nHeIII) * HeII_2p_gnu(w) * nHeIII; break;
+        case Species::HI: j_nu = HI_2p_rate(T, ne, nHII, nHeII, nHeIII) * HI_2p_gnu(w) * nHII; break;
+        case Species::HeI: j_nu = HeI_2p_rate(T, ne) * HeI_2p_gnu(w) * nHeII; break;
+        case Species::HeII: j_nu = HeII_2p_rate(T, ne, nHII, nHeII, nHeIII) * HeII_2p_gnu(w) * nHeIII; break;
     }
     return j_nu * ne * dnudw * V_cm3 * 1e-7 * 1e10;  // [W/m]
 }
