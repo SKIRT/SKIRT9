@@ -10,74 +10,108 @@
 
 //////////////////////////////////////////////////////////////////////
 
-/** The GasContinuumEmission class provides functions for computing the nebular continuum
+/** The GasContinuumEmission class provides static functions for computing the nebular continuum
     emission spectrum (free-bound, free-free, and two-photon) from ionized hydrogen and helium.
 
-    The implementation builds on NEBULAR (Schirmer 2016) and McClymont, Smith & Tacchella (2025),
-    with several bug fixes and numerical refinements:
-    - Free-bound: Ercolano & Storey (2006) Case B (n >= 2) recombination coefficients for H I,
-      He I, and He II using binary-searched continuous energy blocks, centered 3rd-order Lagrange
-      interpolation in log10(T), linear interpolation in photon energy within each series block,
-      and strict zeroing beyond the tabulated energy range (eliminating spurious ionizing jumps
-      and block-end threshold spikes).
-    - Free-free: van Hoof et al. (2014) thermally averaged Gaunt factors evaluated via centered
-      uniform-grid 3rd-order Lagrange interpolation on the 81x146 log10(gamma^2) x log10(u) grid.
-    - Two-photon (H I and He II): Nussbaumer & Schmutz (1984) energy-normalized spectral shape,
-      centered bicubic Lagrange interpolation of the Hummer & Storey (1987) Case B effective 2s
-      recombination coefficients, and exact Maxwell-averaged Pengelly & Seaton (1964) 2s_{1/2} ->
-      2p_{1/2,3/2} collisional l-mixing over e-, H+, He+, and He2+ using NIST Lamb-shift and
-      fine-structure splittings (fixing the NEBULAR 1.2 dE = 0.75 Ry and negative-q1 -> Debye
-      fallback bugs as well as the (Z_coll/Z_nuc)^2 scaling for He II).
-    - Two-photon (He I 2 1S -> 1 1S): Ilmas & Nugis (1982) effective recombination rate,
-      energy-normalized Drake, Victor & Dalgarno (1969) spectral shape, and CHIANTI 11 (Bray et
-      al. 2000) Case B electron-impact spin-exchange depopulation rates (replacing the invalid
-      hydrogenic degenerate l-mixing approximation in NEBULAR 1.2).
+    <b>Physical models, wavelength domains, and tabulated ranges</b>
 
-    All internal component functions and coefficient tables are file-local to the
-    implementation translation unit. The public entry points return the full continuum, the
-    recombination continuum only (free-bound plus two-photon), or the free-free emission for a
-    single ion species of arbitrary charge (so that, e.g., metal ions can be included). */
+    The implementation builds on NEBULAR (Schirmer 2016) and McClymont, Smith & Tacchella (2025),
+    with corrected atomic physics and higher-order interpolation:
+
+    - <b>Free-bound</b>: Case B (\f$n \ge 2\f$) continuous recombination coefficients of Ercolano &
+      Storey (2006) for H I (\f$911.75\,\mathrm{\AA} \le \lambda \le 36.47\,\mu\mathrm{m}\f$),
+      He I (\f$504.26\,\mathrm{\AA} \le \lambda \le 36.50\,\mu\mathrm{m}\f$), and He II
+      (\f$227.86\,\mathrm{\AA} \le \lambda \le 36.46\,\mu\mathrm{m}\f$), returning zero outside
+      each species' tabulated photon-energy interval. Note that the swapped He I / He II table
+      labels present in earlier ports are corrected here. Scaled coefficients are evaluated via
+      binary-searched continuous series blocks, centered 3rd-order Lagrange interpolation in
+      \f$\log_{10} T\f$ over \f$T \in [10^2, 10^5]\,\mathrm{K}\f$ (clamped outside), and linear
+      interpolation in photon energy between series limits.
+
+    - <b>Free-free</b>: Thermal bremsstrahlung for arbitrary ionic charge \f$Z \ge 1\f$ using the
+      non-relativistic thermally averaged Gaunt factors of van Hoof et al. (2014), evaluated by
+      centered bicubic Lagrange interpolation on the uniform \f$81 \times 146\f$ grid covering
+      \f$\log_{10}\gamma^2 \in [-6, 10]\f$ (with \f$\gamma^2 = Z^2\,\mathrm{Ry}/(k_\mathrm{B} T)\f$)
+      and \f$\log_{10} u \in [-16, 13]\f$ (with \f$u = hc/(\lambda k_\mathrm{B} T)\f$; clamped
+      outside).
+
+    - <b>Two-photon (H I and He II)</b>: \f$2\,^2\mathrm{S}_{1/2} \to 1\,^2\mathrm{S}_{1/2}\f$
+      emission at \f$\lambda > 1215.67\,\mathrm{\AA}\f$ (H I) and \f$\lambda >
+      303.78\,\mathrm{\AA}\f$ (He II), combining the energy-normalized spectral profile of
+      Nussbaumer & Schmutz (1984), centered bicubic Lagrange interpolation of the Hummer & Storey
+      (1987) Case B effective \f$2\mathrm{s}\f$ recombination coefficients (\f$T \in [316,
+      10^5]\,\mathrm{K}\f$, \f$n_\mathrm{e} \in [1, 10^{10}]\,\mathrm{cm^{-3}}\f$ for H I;
+      \f$T \in [10^3, 10^5]\,\mathrm{K}\f$, \f$n_\mathrm{e} \in [1, 10^{13}]\,\mathrm{cm^{-3}}\f$
+      for He II; clamped outside), and exact Maxwell-averaged Pengelly & Seaton (1964)
+      \f$2\mathrm{s}_{1/2} \to 2\mathrm{p}_{1/2,3/2}\f$ collisional \f$l\f$-mixing summed over
+      \f$\mathrm{e^-}\f$, \f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$, and \f$\mathrm{He^{2+}}\f$ using
+      NIST Lamb-shift and fine-structure splittings (\f$n_\mathrm{crit} \approx
+      1.57\times 10^4\,\mathrm{cm^{-3}}\f$ for H I at \f$10^4\,\mathrm{K}\f$).
+
+    - <b>Two-photon (He I)</b>: \f$2\,^1\mathrm{S}_0 \to 1\,^1\mathrm{S}_0\f$ emission at
+      \f$\lambda > 601.40\,\mathrm{\AA}\f$ (NIST \f$2\,^1\mathrm{S}_0\f$ energy), combining the
+      Ilmas & Nugis (1982) effective recombination rate, the energy-normalized spectral shape of
+      Drake, Victor & Dalgarno (1969), and Case B electron-impact spin-exchange depopulation rates
+      from CHIANTI 11 (Bray et al. 2000; \f$n_\mathrm{crit} \approx
+      1.62\times 10^8\,\mathrm{cm^{-3}}\f$ at \f$10^4\,\mathrm{K}\f$).
+
+    All internal component functions and coefficient tables are file-local to the implementation
+    translation unit. Note that all public functions take wavelength \f$\lambda\f$ in SI units
+    [m], temperature \f$T\f$ in [K], number densities in cgs units [\f$\mathrm{cm^{-3}}\f$], and
+    volume \f$V\f$ in cgs units [\f$\mathrm{cm^3}\f$], and return specific luminosity
+    \f$L_\lambda\f$ in SI units [W/m]. */
 class GasContinuumEmission final
 {
 public:
-    /** Compute the full nebular continuum emissivity at wavelength lambda [m] for a cell with:
-        T [K], ne [cm^-3], nHII [cm^-3], nHeII [cm^-3], nHeIII [cm^-3], V [cm^3].
-        Returns luminosity per unit wavelength [W/m] at this wavelength.
-        This is what SKIRT's emissionSpectrum() should return for each wavelength bin. */
+    /** Compute the nebular continuum luminosity per unit wavelength [W/m] at wavelength
+        \f$\lambda\f$ [m] for a cell with temperature \f$T\f$ [K], electron density
+        \f$n_\mathrm{e}\f$ [\f$\mathrm{cm^{-3}}\f$], ion densities \f$n(\mathrm{H^+})\f$,
+        \f$n(\mathrm{He^+})\f$, and \f$n(\mathrm{He^{2+}})\f$ [\f$\mathrm{cm^{-3}}\f$], and volume
+        \f$V\f$ [\f$\mathrm{cm^3}\f$]. Includes free-bound (H I, He I, He II), free-free
+        (\f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$, \f$\mathrm{He^{2+}}\f$), and hydrogenic
+        two-photon (H I, He II) emission. The He I (\f$2\,^1\mathrm{S}_0 \to 1\,^1\mathrm{S}_0\f$)
+        two-photon continuum is omitted here for compatibility with DiffuseIonizedGasMix (which
+        handles He singlet reemission in its ionizing-radiation transport) and can be obtained
+        separately via twoPhotonLuminosity(). */
     static double continuumLuminosity(double lambda_m, double T, double ne, double nHII, double nHeII, double nHeIII,
                                       double V_cm3);
 
-    /** Compute the recombination part of the nebular continuum only, i.e. the free-bound and
-        two-photon emission, excluding free-free emission. The arguments and units are the same as
-        for continuumLuminosity(). The sum of this function and the free-free contributions of H+,
-        He+ (charge 1) and He2+ (charge 2) as returned by freeFreeLuminosity() equals the value
-        returned by continuumLuminosity(). Returns luminosity per unit wavelength [W/m]. */
+    /** Compute the recombination part of continuumLuminosity() only, i.e. free-bound (H I, He I,
+        He II) plus hydrogenic two-photon (H I, He II) emission, excluding free-free emission (and
+        excluding He I two-photon, which is available via twoPhotonLuminosity()). The arguments and
+        units are the same as for continuumLuminosity(). The sum of this function and the free-free
+        contributions of \f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$ (charge 1) and
+        \f$\mathrm{He^{2+}}\f$ (charge 2) returned by freeFreeLuminosity() equals
+        continuumLuminosity(). Returns luminosity per unit wavelength [W/m]. */
     static double recombinationContinuumLuminosity(double lambda_m, double T, double ne, double nHII, double nHeII,
                                                    double nHeIII, double V_cm3);
 
-    /** Compute the free-free (thermal bremsstrahlung) emission at wavelength lambda [m] from
-        electrons with number density ne [cm^-3] scattering off a single ion species with charge
-        Z (integer, >= 1) and number density nIon [cm^-3], in a volume V [cm^3] at temperature T
-        [K]. The thermally averaged Gaunt factor of van Hoof et al. (2014) is evaluated for the
-        given charge, so the function can be used for metal ions as well as for H and He ions.
-        Returns luminosity per unit wavelength [W/m]. */
+    /** Compute the free-free (thermal bremsstrahlung) luminosity per unit wavelength [W/m] at
+        wavelength \f$\lambda\f$ [m] from electrons with number density \f$n_\mathrm{e}\f$
+        [\f$\mathrm{cm^{-3}}\f$] scattering off a single ion species with integer charge
+        \f$Z \ge 1\f$ and number density \f$n_\mathrm{ion}\f$ [\f$\mathrm{cm^{-3}}\f$] in volume
+        \f$V\f$ [\f$\mathrm{cm^3}\f$] at temperature \f$T\f$ [K]. Because the van Hoof et al.
+        (2014) Gaunt factor is evaluated for arbitrary \f$Z\f$, this function applies to metal ions
+        as well as to hydrogen and helium ions. */
     static double freeFreeLuminosity(double lambda_m, double T, double ne, int Z, double nIon, double V_cm3);
 
-    /** Recombining species: H I (recombination of H+), He I (He+) and He II (He2+). */
+    /** Recombining species: H I (recombination of \f$\mathrm{H^+}\f$), He I (\f$\mathrm{He^+}\f$),
+        and He II (\f$\mathrm{He^{2+}}\f$). */
     enum class Species { HI, HeI, HeII };
 
-    /** Compute the free-bound emission at wavelength lambda [m] for the given species, with nIon
-        [cm^-3] the density of the recombining ion (H+, He+ or He2+). Arguments and return units
-        as for continuumLuminosity(). */
+    /** Compute the Case B free-bound luminosity per unit wavelength [W/m] at wavelength
+        \f$\lambda\f$ [m] for the given species, with \f$n_\mathrm{ion}\f$ [\f$\mathrm{cm^{-3}}\f$]
+        the number density of the recombining ion (\f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$, or
+        \f$\mathrm{He^{2+}}\f$). Other arguments and units are as for continuumLuminosity(). */
     static double freeBoundLuminosity(double lambda_m, double T, double ne, Species species, double nIon, double V_cm3);
 
-    /** Compute the two-photon emission at wavelength lambda [m] for the given species. All three
-        ion densities are passed because they set the recombining ion density and act as colliders
-        for the collisional de-excitation of the hydrogenic 2s level (H I and He II). For H I and He II, the result equals the corresponding term in
-        continuumLuminosity(). The He I (2 1S -> 1 1S) two-photon continuum, which is not included
-        in continuumLuminosity(), uses the effective recombination coefficients of Ilmas & Nugis
-        (1982), the spectral shape of Drake, Victor & Dalgarno (1969), and Case B electron-impact
-        depopulation rates from CHIANTI 11 (Bray et al. 2000; Osterbrock & Ferland 2006). */
+    /** Compute the two-photon luminosity per unit wavelength [W/m] at wavelength \f$\lambda\f$ [m]
+        for the given species. All three ion densities [\f$\mathrm{cm^{-3}}\f$] are passed because
+        they determine both the recombining ion density and the proton/helium-ion collider
+        densities for \f$2\mathrm{s} \to 2\mathrm{p}\f$ \f$l\f$-mixing in H I and He II. For H I
+        and He II, the result equals the corresponding term in continuumLuminosity(). For He I,
+        this function evaluates the \f$2\,^1\mathrm{S}_0 \to 1\,^1\mathrm{S}_0\f$ continuum (not
+        included in continuumLuminosity()). */
     static double twoPhotonLuminosity(double lambda_m, double T, double ne, Species species, double nHII, double nHeII,
                                       double nHeIII, double V_cm3);
 };

@@ -14,8 +14,11 @@
     absorption of an ionized gas whose state (electron density, temperature, ion densities and
     metallicity) is provided directly, rather than solved for. The free-free emission is launched
     as secondary continuum emission, and the corresponding free-free absorption (including
-    self-absorption of the free-free emission itself) is included in the medium opacity. The
-    medium state does not depend on the radiation field, so no iteration is needed.
+    self-absorption of the free-free emission itself) is included in the medium opacity. Launching
+    the secondary free-free emission requires a simulation mode that includes gas emission (\em
+    GasEmission or \em DustAndGasEmission); because the medium state does not depend on the
+    radiation field, \em iteratePrimaryEmission and \em iterateSecondaryEmission can be disabled
+    unless another medium component requires iteration.
 
     <b>Intended use</b>
 
@@ -30,14 +33,23 @@
     <b>Medium state</b>
 
     The number density of the medium component is interpreted as the electron number density
-    \f$n_\mathrm{e}\f$; the mass of a material entity is taken to be the proton mass. The gas
-    temperature \f$T\f$ and the metallicity \f$Z\f$ are obtained from the corresponding columns of
-    an imported medium component if the \em importTemperature and \em importMetallicity flags
-    are enabled; otherwise the default values configured for this material mix are used. In
-    addition, an imported medium component should provide the following parameters (in this
-    order): the number densities of H\f$^+\f$, He\f$^+\f$ and He\f$^{2+}\f$. If these parameters are
-    not imported (e.g., for a geometric medium component), the gas is assumed to consist of fully
-    ionized hydrogen, i.e. \f$n(\mathrm{H^+}) = n_\mathrm{e}\f$ and no helium ions.
+    \f$n_\mathrm{e}\f$; the mass of a material entity is taken to be the proton mass. An imported
+    medium component should therefore be configured to import number density (\em massType =
+    NumberDensity, default unit \f$\mathrm{cm^{-3}}\f$) rather than mass or mass density, supplying
+    \f$n_\mathrm{e}\f$ in its density column. The gas temperature \f$T\f$ and the metallicity
+    \f$Z\f$ are obtained from the corresponding columns of an imported medium component if the \em
+    importTemperature and \em importMetallicity flags are enabled; otherwise the default values
+    configured for this material mix are used. In addition, an imported medium component must
+    always provide the following three custom parameters (in this order and with these default
+    units, unless overridden by column headers):
+
+    \f[ n(\mathrm{H^+})\,(\mathrm{cm^{-3}}) \quad n(\mathrm{He^+})\,(\mathrm{cm^{-3}}) \quad
+    n(\mathrm{He^{2+}})\,(\mathrm{cm^{-3}}) \f]
+
+    All three columns are required for an imported medium even when \em includeHelium is false
+    (unused helium columns may be set to zero). If these parameters are not imported (e.g., for a
+    geometric medium component), the gas is assumed to consist of fully ionized hydrogen, i.e.
+    \f$n(\mathrm{H^+}) = n_\mathrm{e}\f$ and \f$n(\mathrm{He^+}) = n(\mathrm{He^{2+}}) = 0\f$.
 
     <b>Free-free emissivity</b>
 
@@ -46,10 +58,18 @@
     \f[ L_\lambda = V\, n_\mathrm{e} \sum_i n_i\, \gamma_\lambda^\mathrm{ff}(T, Z_i), \f]
 
     where the sum runs over the ion species with charge \f$Z_i\f$ and number density \f$n_i\f$,
-    and the emission coefficient \f$\gamma_\lambda^\mathrm{ff} \propto Z_i^2\,
-    g_\mathrm{ff}(T,\lambda,Z_i)\, \mathrm{e}^{-hc/\lambda kT} / (\lambda^2 \sqrt{T})\f$ uses the
-    thermally averaged Gaunt factors of van Hoof et al. (2014), evaluated for the charge of each
-    species; see the GasContinuumEmission class.
+    and the emission coefficient (in Gaussian cgs units) is
+
+    \f[ \gamma_\lambda^\mathrm{ff}(T, Z_i) = \frac{32\pi e^6 Z_i^2}{3 m_\mathrm{e} c^2}
+    \left(\frac{2\pi}{3 k_\mathrm{B} m_\mathrm{e} T}\right)^{1/2} \frac{1}{\lambda^2}\,
+    g_\mathrm{ff}(Z_i, T, \lambda)\, \mathrm{e}^{-hc/(\lambda k_\mathrm{B} T)}. \f]
+
+    The non-relativistic thermally averaged Gaunt factor \f$g_\mathrm{ff}(Z_i, T, \lambda)\f$ of
+    van Hoof et al. (2014) is evaluated by centered bicubic Lagrange interpolation for the charge
+    of each species over \f$\log_{10}\gamma^2 \in [-6, 10]\f$ (with \f$\gamma^2 = Z_i^2\,
+    \mathrm{Ry}/(k_\mathrm{B} T)\f$) and \f$\log_{10} u \in [-16, 13]\f$ (with \f$u =
+    hc/(\lambda k_\mathrm{B} T)\f$), clamping outside that grid; see the GasContinuumEmission
+    class.
 
     <b>Selecting the ion species</b>
 
@@ -59,8 +79,8 @@
     \em metalIons string, a comma-separated list of entries of the form "element charge[:fraction]",
     for example "O2+:0.7, O+:0.3, N+, Ne2+, S+:0.4, S2+:0.6". The charge is written as a number
     followed by a plus sign ("O2+") or as a series of plus signs ("O++"). The optional fraction
-    (default 1) is the fraction of the atoms of that element in the given ionization stage. The
-    number density of each listed ion is
+    (default 1, in \f$[0, 1]\f$) is the fraction of the atoms of that element in the given
+    ionization stage. The number density of each listed ion is
 
     \f[ n_{X^{q+}} = f_{X^{q+}}\, \frac{Z}{Z_\odot}\, \epsilon_{X,\odot}\, n(\mathrm{H^+}), \f]
 
@@ -72,22 +92,28 @@
 
     <b>Free-free absorption</b>
 
-    Assuming local thermodynamic equilibrium for the free electrons, the free-free absorption
-    coefficient follows from Kirchhoff's law,
+    Assuming local thermodynamic equilibrium for the thermal electrons, the net free-free
+    absorption coefficient (including the \f$1 - \mathrm{e}^{-hc/(\lambda k_\mathrm{B} T)}\f$
+    correction for stimulated emission) follows from Kirchhoff's law,
 
     \f[ \kappa_\lambda^\mathrm{ff} = \frac{j_\lambda^\mathrm{ff}}{B_\lambda(T)} = \frac{L_\lambda}{4\pi
     V B_\lambda(T)}, \f]
 
-    which includes the correction for stimulated emission. This opacity is applied to all photon
-    packets, both primary and secondary, so that the free-free emission is self-absorbed (e.g.
-    the optically thick turnover of the radio spectrum). Scattering is not included; electron
-    scattering can be added through a separate medium component with an ElectronMix if needed.
+    where \f$B_\lambda(T)\f$ is the Planck function (evaluated using \c expm1 for accuracy in the
+    Rayleigh-Jeans regime, and returning zero in the far Wien tail \f$hc/(\lambda k_\mathrm{B} T) >
+    600\f$). This opacity is evaluated directly at each photon packet's wavelength and applied to
+    both primary and secondary packets, reproducing free-free self-absorption (such as the
+    optically thick \f$I_\lambda \to B_\lambda(T)\f$ turnover at long radio wavelengths).
+    Scattering is not included; electron scattering can be added through a separate medium
+    component with an ElectronMix if needed.
 
     <b>Emission wavelength grid</b>
 
-    The free-free emission spectrum is discretized on a logarithmic wavelength grid configured by
-    the \em minEmissionWavelength, \em maxEmissionWavelength and \em numEmissionWavelengths
-    properties. */
+    Whereas the free-free absorption opacity is evaluated analytically at arbitrary wavelengths,
+    the secondary free-free emission spectrum is discretized on a logarithmic wavelength grid
+    configured by the \em minEmissionWavelength, \em maxEmissionWavelength and \em
+    numEmissionWavelengths properties (default \f$0.0912\,\mu\mathrm{m}\f$ to \f$1\,\mathrm{m}\f$
+    with 300 points; configurable from \f$1\,\mathrm{nm}\f$ to \f$10\,\mathrm{m}\f$). */
 class FreeFreeGasMix : public EmittingGasMix
 {
     ITEM_CONCRETE(FreeFreeGasMix, EmittingGasMix,
@@ -179,8 +205,9 @@ public:
 
     /** This function returns the free-free absorption cross section per electron at the given
         wavelength for the default temperature, fully ionized hydrogen gas with the default
-        metallicity, and a reference electron density of 1 cm\f$^{-3}\f$. Because the free-free
-        opacity scales with the square of the density, this value is indicative only. */
+        metallicity (including any configured metal ions), and a reference electron density of 1
+        cm\f$^{-3}\f$. Because the free-free opacity scales with the square of the density, this
+        value is indicative only. */
     double sectionAbs(double lambda) const override;
 
     /** This function returns zero; scattering is not supported. */

@@ -16,9 +16,14 @@
 
 namespace
 {
-    // intrinsic wavelength range of the recombination line spectrum: Lyman edge to 1 mm
-    constexpr double minWavelength = 900e-10;  // [m]
-    constexpr double maxWavelength = 1e-3;     // [m]
+    // intrinsic wavelength range of the recombination and nebular continuum spectrum: 1 nm to 10 m
+    constexpr double minWavelength = 1e-9;  // [m]
+    constexpr double maxWavelength = 10.0;  // [m]
+
+    // principal H I, He I and He II free-bound and two-photon continuum edges [m] resolved in cdf()
+    const double continuumEdges[] = {227.86e-10, 303.78e-10,  504.26e-10,  601.40e-10,  911.75e-10,
+                                     2051.5e-10, 2601.0e-10,  3422.0e-10,  3646.0e-10,  5696.0e-10,
+                                     8204.0e-10, 14584.0e-10, 22788.0e-10, 32814.0e-10, 36470.0e-10};
 
     // emitting-atom masses for thermal broadening [kg]
     constexpr double massH = 1.67262192e-27;
@@ -77,10 +82,10 @@ namespace
     // vacuum wavelengths in Angstrom of the standard He I lines (same order as standardHeI): the
     // g_k A_ki weighted mean of the Ritz wavelengths of the multiplet components in the NIST Atomic
     // Spectra Database; the line index map only carries the conventional (air, rounded) labels
-    const double standardHeIVacuum[] = {2945.964, 3188.665, 3614.673, 3889.745, 3965.851, 4027.347,
-                                     4389.162, 4472.757, 4714.490, 4923.305, 5017.077, 5049.146,
-                                     5877.289, 6679.996, 7067.197, 7283.357, 9466.179, 10833.138,
-                                     12530.911, 12788.436, 12971.977, 17007.140, 18690.456, 20586.905};
+    const double standardHeIVacuum[] = {2945.964,  3188.665,  3614.673,  3889.745,  3965.851,  4027.347,
+                                        4389.162,  4472.757,  4714.490,  4923.305,  5017.077,  5049.146,
+                                        5877.289,  6679.996,  7067.197,  7283.357,  9466.179,  10833.138,
+                                        12530.911, 12788.436, 12971.977, 17007.140, 18690.456, 20586.905};
 
     // converts an air wavelength to vacuum (Morton 2000, ApJS 130, 403); wavelengths in Angstrom
     double airToVacuum(double air)
@@ -267,6 +272,8 @@ Range RecombinationSEDFamily::intrinsicWavelengthRange() const
 
 double RecombinationSEDFamily::specificLuminosity(double wavelength, const Array& parameters) const
 {
+    if (wavelength < minWavelength || wavelength > maxWavelength) return 0.;
+
     double T = parameters[0];
     double ne = parameters[1] * perCm3;
     double nHII = parameters[2] * perCm3;
@@ -316,10 +323,19 @@ double RecombinationSEDFamily::cdf(Array& lambdav, Array& pv, Array& Pv, const R
     // build a wavelength grid that resolves the lines: a log grid over the range plus a cluster of
     // points across a few thermal widths around every line inside the range
     vector<double> grid;
-    int numCont = 500;
+    double logSpan = std::log10(wavelengthRange.max() / wavelengthRange.min());
+    int numCont = std::max(500, static_cast<int>(std::ceil(250. * logSpan)));
     for (int i = 0; i <= numCont; ++i)
         grid.push_back(wavelengthRange.min()
                        * std::pow(wavelengthRange.max() / wavelengthRange.min(), double(i) / numCont));
+
+    for (double edge : continuumEdges)
+    {
+        double left = edge * (1. - 1e-6);
+        double right = edge * (1. + 1e-6);
+        if (wavelengthRange.contains(left)) grid.push_back(left);
+        if (wavelengthRange.contains(right)) grid.push_back(right);
+    }
 
     double kT_over_mc2 = Constants::k() * std::max(T, 1.) / (Constants::c() * Constants::c());
     for (const auto& rl : _lines)
