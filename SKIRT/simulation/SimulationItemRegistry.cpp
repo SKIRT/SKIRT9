@@ -104,6 +104,7 @@
 #include "FlatUniverseCosmology.hpp"
 #include "FragmentDustMixDecorator.hpp"
 #include "FrameInstrument.hpp"
+#include "FreeFreeGasMix.hpp"
 #include "FullInstrument.hpp"
 #include "GammaGeometry.hpp"
 #include "GaussianGeometry.hpp"
@@ -230,6 +231,7 @@
 #include "Random.hpp"
 #include "ReadFits3DGeometry.hpp"
 #include "ReadFitsGeometry.hpp"
+#include "RecombinationSEDFamily.hpp"
 #include "RedistributeGeometryDecorator.hpp"
 #include "ResolutionBorderWavelengthGrid.hpp"
 #include "ResolutionWavelengthGrid.hpp"
@@ -412,6 +414,7 @@ SimulationItemRegistry::SimulationItemRegistry(string version, string format)
     ItemRegistry::add<FileIndexedSEDFamily>();
     ItemRegistry::add<MappingsSEDFamily>();
     ItemRegistry::add<ToddlersSEDFamily>();
+    ItemRegistry::add<RecombinationSEDFamily>();
     ItemRegistry::add<SpinFlipSEDFamily>();
     ItemRegistry::add<LyaGaussianSEDFamily>();
     ItemRegistry::add<LyaDoublePeakedSEDFamily>();
@@ -624,6 +627,7 @@ SimulationItemRegistry::SimulationItemRegistry(string version, string format)
     ItemRegistry::add<EmittingGasMix>();
     ItemRegistry::add<NonLTELineGasMix>();
     ItemRegistry::add<DiffuseIonizedGasMix>();
+    ItemRegistry::add<FreeFreeGasMix>();
     ItemRegistry::add<LyaNeutralHydrogenGasMix>();
     ItemRegistry::add<TrivialGasMix>();
 
