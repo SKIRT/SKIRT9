@@ -7,12 +7,13 @@
 #define FREEFREEGASMIX_HPP
 
 #include "EmittingGasMix.hpp"
+#include <array>
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 /** The FreeFreeGasMix class describes the free-free (thermal bremsstrahlung) emission and
-    absorption of an ionized gas whose state (electron density, temperature, ion densities and
-    metallicity) is provided directly, rather than solved for. The free-free emission is launched
+    absorption of an ionized gas whose state (electron density, temperature and ion densities) is
+    provided directly, rather than solved for. The free-free emission is launched
     as secondary continuum emission, and the corresponding free-free absorption (including
     self-absorption of the free-free emission itself) is included in the medium opacity. Launching
     the secondary free-free emission requires a simulation mode that includes gas emission (\em
@@ -36,20 +37,22 @@
     \f$n_\mathrm{e}\f$; the mass of a material entity is taken to be the proton mass. An imported
     medium component should therefore be configured to import number density (\em massType =
     NumberDensity, default unit \f$\mathrm{cm^{-3}}\f$) rather than mass or mass density, supplying
-    \f$n_\mathrm{e}\f$ in its density column. The gas temperature \f$T\f$ and the metallicity
-    \f$Z\f$ are obtained from the corresponding columns of an imported medium component if the \em
-    importTemperature and \em importMetallicity flags are enabled; otherwise the default values
-    configured for this material mix are used. In addition, an imported medium component must
-    always provide the following three custom parameters (in this order and with these default
-    units, unless overridden by column headers):
+    \f$n_\mathrm{e}\f$ in its density column. The gas temperature \f$T\f$ is obtained from the
+    temperature column of an imported medium component if the \em importTemperature flag is
+    enabled; otherwise the default value configured for this material mix is used. In addition, an
+    imported medium component must always provide the following custom parameters (in this order
+    and with these default units, unless overridden by column headers):
 
     \f[ n(\mathrm{H^+})\,(\mathrm{cm^{-3}}) \quad n(\mathrm{He^+})\,(\mathrm{cm^{-3}}) \quad
-    n(\mathrm{He^{2+}})\,(\mathrm{cm^{-3}}) \f]
+    n(\mathrm{He^{2+}})\,(\mathrm{cm^{-3}}) \quad [\,n(X_1^{q_1+})\,(\mathrm{cm^{-3}}) \quad \dots\,] \f]
 
-    All three columns are required for an imported medium even when \em includeHelium is false
-    (unused helium columns may be set to zero). If these parameters are not imported (e.g., for a
-    geometric medium component), the gas is assumed to consist of fully ionized hydrogen, i.e.
-    \f$n(\mathrm{H^+}) = n_\mathrm{e}\f$ and \f$n(\mathrm{He^+}) = n(\mathrm{He^{2+}}) = 0\f$.
+    The three hydrogen and helium ion columns are always required for an imported medium even when
+    \em includeHelium is false (unused helium columns may be set to zero), followed by one number
+    density column for each metal ion listed in the \em metalIons property, in that order. If these
+    parameters are not imported (i.e. for a geometric medium component), the gas is assumed to have
+    \f$n(\mathrm{H^+}) = n_\mathrm{e}\f$, \f$n(\mathrm{He^+}) = n(\mathrm{He^{2+}}) = 0\f$, and
+    \f$n(X_k^{q_k+}) = r_k\,n(\mathrm{H^+})\f$ where \f$r_k\f$ are the number density ratios
+    configured through \em defaultMetalIonRatios.
 
     <b>Free-free emissivity</b>
 
@@ -76,19 +79,15 @@
     By default, only H\f$^+\f$ (\f$Z_i=1\f$, density \f$n(\mathrm{H^+})\f$) is included. When
     the \em includeHelium flag is turned on, He\f$^+\f$ (\f$Z_i=1\f$) and He\f$^{2+}\f$
     (\f$Z_i=2\f$) are added using the imported ion densities. Metal ions are added through the
-    \em metalIons string, a comma-separated list of entries of the form "element charge[:fraction]",
-    for example "O2+:0.7, O+:0.3, N+, Ne2+, S+:0.4, S2+:0.6". The charge is written as a number
-    followed by a plus sign ("O2+") or as a series of plus signs ("O++"). The optional fraction
-    (default 1, in \f$[0, 1]\f$) is the fraction of the atoms of that element in the given
-    ionization stage. The number density of each listed ion is
-
-    \f[ n_{X^{q+}} = f_{X^{q+}}\, \frac{Z}{Z_\odot}\, \epsilon_{X,\odot}\, n(\mathrm{H^+}), \f]
-
-    where \f$\epsilon_{X,\odot}\f$ is the solar number abundance of element X relative to
-    hydrogen and \f$Z_\odot = 0.0134\f$, both for the solar composition of Asplund et al. (2009).
-    Supported elements are C, N, O, Ne, Na, Mg, Al, Si, S, Cl, Ar, K, Ca, Fe and Ni. This assumes
-    that the metals are co-spatial with the ionized hydrogen. The electrons released by helium and
-    the metals are assumed to be included in the imported electron density.
+    \em metalIons string, a comma-separated list of distinct ion names of the form
+    "element charge", for example "O2+, O+, N+, Ne2+, S+, S2+". The charge is written as an
+    optional integer followed by a plus sign ("O2+", "N+") or as a series of plus signs ("O++"),
+    up to the atomic number of the element (all elements from Li to Zn, \f$3 \le Z \le 30\f$, are
+    supported). For an imported medium, each listed metal ion adds a corresponding number density
+    column \f$n(X^{q+})\f$ (with column description e.g. "O2+ number density"); for a geometric
+    medium, the number density of each listed metal ion is obtained by multiplying
+    \f$n(\mathrm{H^+})\f$ by the corresponding entry in \em defaultMetalIonRatios. The electrons
+    released by helium and the metals are assumed to be included in the imported electron density.
 
     <b>Free-free absorption</b>
 
@@ -127,17 +126,18 @@ class FreeFreeGasMix : public EmittingGasMix
         ATTRIBUTE_DEFAULT_VALUE(defaultTemperature, "1e4")
         ATTRIBUTE_DISPLAYED_IF(defaultTemperature, "Level2")
 
-        PROPERTY_DOUBLE(defaultMetallicity, "the default metallicity of the gas")
-        ATTRIBUTE_MIN_VALUE(defaultMetallicity, "[0")
-        ATTRIBUTE_MAX_VALUE(defaultMetallicity, "0.2]")
-        ATTRIBUTE_DEFAULT_VALUE(defaultMetallicity, "0.0134")
-        ATTRIBUTE_DISPLAYED_IF(defaultMetallicity, "Level2")
-
         PROPERTY_BOOL(includeHelium, "include free-free emission from He+ and He2+")
         ATTRIBUTE_DEFAULT_VALUE(includeHelium, "false")
 
-        PROPERTY_STRING(metalIons, "the metal ions to be included, e.g. 'O2+:0.7, O+:0.3, N+' (empty for none)")
+        PROPERTY_STRING(metalIons, "the metal ions to be included, e.g. 'O2+, O+, N+' (empty for none)")
         ATTRIBUTE_REQUIRED_IF(metalIons, "false")
+
+        PROPERTY_DOUBLE_LIST(defaultMetalIonRatios,
+                             "the default number density ratios of the metal ions relative to H+")
+        ATTRIBUTE_MIN_VALUE(defaultMetalIonRatios, "[0")
+        ATTRIBUTE_MAX_VALUE(defaultMetalIonRatios, "1e10]")
+        ATTRIBUTE_REQUIRED_IF(defaultMetalIonRatios, "false")
+        ATTRIBUTE_DISPLAYED_IF(defaultMetalIonRatios, "Level2")
 
         PROPERTY_DOUBLE(minEmissionWavelength, "the shortest wavelength of the free-free emission grid")
         ATTRIBUTE_QUANTITY(minEmissionWavelength, "wavelength")
@@ -182,13 +182,14 @@ public:
 
 public:
     /** This function returns the number and type of import parameters required by this material
-        mix: the number densities of H+, He+ and He2+. */
+        mix: the number densities of H+, He+ and He2+, followed by the number density of each
+        configured metal ion. */
     vector<SnapshotParameter> parameterInfo() const override;
 
     /** This function returns a list of StateVariable objects describing the specific state
         variables used by this material mix: the number density (interpreted as the electron
-        density), the metallicity, the temperature, and three custom variables holding the number
-        densities of H+, He+ and He2+. */
+        density), the temperature, and custom variables holding the number densities of H+, He+,
+        He2+ and any configured metal ions. */
     vector<StateVariable> specificStateVariableInfo() const override;
 
     /** This function initializes the specific state variables from the imported values, or from
@@ -204,8 +205,8 @@ public:
     double mass() const override;
 
     /** This function returns the free-free absorption cross section per electron at the given
-        wavelength for the default temperature, fully ionized hydrogen gas with the default
-        metallicity (including any configured metal ions), and a reference electron density of 1
+        wavelength for the default temperature, fully ionized hydrogen gas (including any
+        configured default metal ion ratios), and a reference electron density of 1
         cm\f$^{-3}\f$. Because the free-free opacity scales with the square of the density, this
         value is indicative only. */
     double sectionAbs(double lambda) const override;
@@ -248,16 +249,25 @@ public:
     //======================== Private functions =======================
 
 private:
+    // maximum ionic charge supported (covering H to Zn)
+    static constexpr size_t maxIonCharge = 30;
+
+    /** This function sums the active ion number densities by integer charge Z into \em nByCharge
+        in cgs units [cm\f$^{-3}\f$] and returns the highest active charge (or 0 if none). */
+    int collectIonDensitiesByCharge(double nHII, double nHeII, double nHeIII, const MaterialState* state,
+                                    std::array<double, maxIonCharge + 1>& nByCharge) const;
+
     /** This function returns the free-free luminosity per unit wavelength [W/m] at wavelength
-        \f$\lambda\f$ [m] for the given temperature [K], metallicity, electron and ion number
-        densities [m\f$^{-3}\f$] and volume [m\f$^3\f$]. */
-    double freeFreeLuminosity(double lambda, double T, double Z, double ne, double nHII, double nHeII, double nHeIII,
-                              double V) const;
+        \f$\lambda\f$ [m] for the given temperature [K], electron and H/He ion number densities
+        [m\f$^{-3}\f$], volume [m\f$^3\f$], and metal ion number densities [m\f$^{-3}\f$] (either
+        from \em state if non-null, or from \em defaultMetalIonRatios scaled by \em nHII). */
+    double freeFreeLuminosity(double lambda, double T, double ne, double nHII, double nHeII, double nHeIII,
+                              const MaterialState* state, double V) const;
 
     /** This function returns the free-free absorption opacity [1/m] at wavelength \f$\lambda\f$ [m]
-        for the given temperature [K], metallicity and number densities [m\f$^{-3}\f$]. */
-    double freeFreeOpacity(double lambda, double T, double Z, double ne, double nHII, double nHeII,
-                           double nHeIII) const;
+        for the given temperature [K] and number densities [m\f$^{-3}\f$]. */
+    double freeFreeOpacity(double lambda, double T, double ne, double nHII, double nHeII, double nHeIII,
+                           const MaterialState* state) const;
 
     //======================== Data Members ========================
 
@@ -265,15 +275,18 @@ private:
     // the emission wavelength grid, constructed during setup
     DisjointWavelengthGrid* _emissionWLG{nullptr};
 
-    // the configured metal ions: charge and density per unit n(H+) at solar metallicity
+    // the configured metal ions: canonical label (e.g. "O2+") and ionic charge
     struct MetalIon
     {
-        int charge;
-        double abundance;  // f_X * eps_X,sun / Z_sun
+        string name;
+        int charge{0};
     };
     vector<MetalIon> _metalIonList;
+
+    // highest ionic charge that may be active in this configuration
+    int _maxCharge{1};
 };
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 #endif

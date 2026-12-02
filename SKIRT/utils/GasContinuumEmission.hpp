@@ -6,9 +6,10 @@
 #ifndef GASCONTINUUMEMISSION_HPP
 #define GASCONTINUUMEMISSION_HPP
 
-#include "Basics.hpp"
+#include "Array.hpp"
+#include <array>
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 /** The GasContinuumEmission class provides static functions for computing the nebular continuum
     emission spectrum (free-bound, free-free, and two-photon) from ionized hydrogen and helium.
@@ -63,6 +64,9 @@
 class GasContinuumEmission final
 {
 public:
+    /** Maximum ionic charge supported by the multi-charge free-free routines (covering H to Zn). */
+    static constexpr size_t maxCharge = 30;
+
     /** Compute the nebular continuum luminosity per unit wavelength [W/m] at wavelength
         \f$\lambda\f$ [m] for a cell with temperature \f$T\f$ [K], electron density
         \f$n_\mathrm{e}\f$ [\f$\mathrm{cm^{-3}}\f$], ion densities \f$n(\mathrm{H^+})\f$,
@@ -73,8 +77,8 @@ public:
         two-photon continuum is omitted here for compatibility with DiffuseIonizedGasMix (which
         handles He singlet reemission in its ionizing-radiation transport) and can be obtained
         separately via twoPhotonLuminosity(). */
-    static double continuumLuminosity(double lambda_m, double T, double ne, double nHII, double nHeII, double nHeIII,
-                                      double V_cm3);
+    static double continuumLuminosity(double lambda, double T, double ne, double nHII, double nHeII, double nHeIII,
+                                      double V);
 
     /** Compute the recombination part of continuumLuminosity() only, i.e. free-bound (H I, He I,
         He II) plus hydrogenic two-photon (H I, He II) emission, excluding free-free emission (and
@@ -83,8 +87,8 @@ public:
         contributions of \f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$ (charge 1) and
         \f$\mathrm{He^{2+}}\f$ (charge 2) returned by freeFreeLuminosity() equals
         continuumLuminosity(). Returns luminosity per unit wavelength [W/m]. */
-    static double recombinationContinuumLuminosity(double lambda_m, double T, double ne, double nHII, double nHeII,
-                                                   double nHeIII, double V_cm3);
+    static double recombinationContinuumLuminosity(double lambda, double T, double ne, double nHII, double nHeII,
+                                                   double nHeIII, double V);
 
     /** Compute the free-free (thermal bremsstrahlung) luminosity per unit wavelength [W/m] at
         wavelength \f$\lambda\f$ [m] from electrons with number density \f$n_\mathrm{e}\f$
@@ -93,7 +97,7 @@ public:
         \f$V\f$ [\f$\mathrm{cm^3}\f$] at temperature \f$T\f$ [K]. Because the van Hoof et al.
         (2014) Gaunt factor is evaluated for arbitrary \f$Z\f$, this function applies to metal ions
         as well as to hydrogen and helium ions. */
-    static double freeFreeLuminosity(double lambda_m, double T, double ne, int Z, double nIon, double V_cm3);
+    static double freeFreeLuminosity(double lambda, double T, double ne, int Z, double nIon, double V);
 
     /** Recombining species: H I (recombination of \f$\mathrm{H^+}\f$), He I (\f$\mathrm{He^+}\f$),
         and He II (\f$\mathrm{He^{2+}}\f$). */
@@ -103,7 +107,7 @@ public:
         \f$\lambda\f$ [m] for the given species, with \f$n_\mathrm{ion}\f$ [\f$\mathrm{cm^{-3}}\f$]
         the number density of the recombining ion (\f$\mathrm{H^+}\f$, \f$\mathrm{He^+}\f$, or
         \f$\mathrm{He^{2+}}\f$). Other arguments and units are as for continuumLuminosity(). */
-    static double freeBoundLuminosity(double lambda_m, double T, double ne, Species species, double nIon, double V_cm3);
+    static double freeBoundLuminosity(double lambda, double T, double ne, Species species, double nIon, double V);
 
     /** Compute the two-photon luminosity per unit wavelength [W/m] at wavelength \f$\lambda\f$ [m]
         for the given species. All three ion densities [\f$\mathrm{cm^{-3}}\f$] are passed because
@@ -112,10 +116,37 @@ public:
         and He II, the result equals the corresponding term in continuumLuminosity(). For He I,
         this function evaluates the \f$2\,^1\mathrm{S}_0 \to 1\,^1\mathrm{S}_0\f$ continuum (not
         included in continuumLuminosity()). */
-    static double twoPhotonLuminosity(double lambda_m, double T, double ne, Species species, double nHII, double nHeII,
-                                      double nHeIII, double V_cm3);
+    static double twoPhotonLuminosity(double lambda, double T, double ne, Species species, double nHII, double nHeII,
+                                      double nHeIII, double V);
+
+    /** Evaluate the nebular continuum luminosity spectrum [W/m] on an array of wavelengths [m] for
+        a single cell state, precomputing all wavelength-independent temperature interpolation
+        weights, Gaunt-factor rows, and two-photon effective rates once outside the wavelength loop.
+        With the default component flags, each element equals continuumLuminosity() at the
+        corresponding wavelength. */
+    static Array continuumLuminositySpectrum(const Array& lambdav, double T, double ne, double nHII, double nHeII,
+                                             double nHeIII, double V, bool includeFreeBoundHI = true,
+                                             bool includeFreeBoundHeI = true, bool includeFreeBoundHeII = true,
+                                             bool includeTwoPhotonHI = true, bool includeTwoPhotonHeI = false,
+                                             bool includeTwoPhotonHeII = true, bool includeFreeFree = true);
+
+    /** Compute the summed free-free luminosity per unit wavelength [W/m] at wavelength \f$\lambda\f$
+        [m] across ionic charges \f$1 \le Z \le Z_\mathrm{max}\f$ (with \f$Z_\mathrm{max} \le\f$
+        maxCharge), where \em nByCharge[Z] holds the total number density [\f$\mathrm{cm^{-3}}\f$] of
+        all ions of charge \f$Z\f$, sharing the wavelength-dependent Gaunt-factor stencil across all
+        active charges. */
+    static double freeFreeLuminosityMultiZ(double lambda, double T, double ne,
+                                           const std::array<double, maxCharge + 1>& nByCharge, int maxActiveZ,
+                                           double V);
+
+    /** Compute the summed free-free luminosity spectrum [W/m] on an array of wavelengths [m] across
+        ionic charges \f$1 \le Z \le Z_\mathrm{max}\f$, pre-contracting the temperature- and
+        charge-dependent Gaunt-factor weights once per cell. */
+    static Array freeFreeLuminositySpectrumMultiZ(const Array& lambdav, double T, double ne,
+                                                  const std::array<double, maxCharge + 1>& nByCharge, int maxActiveZ,
+                                                  double V);
 };
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 #endif

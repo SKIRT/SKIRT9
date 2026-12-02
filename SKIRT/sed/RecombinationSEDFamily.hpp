@@ -7,9 +7,9 @@
 #define RECOMBINATIONSEDFAMILY_HPP
 
 #include "SEDFamily.hpp"
-#include "StoredTable.hpp"
+#include <array>
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 /** An instance of the RecombinationSEDFamily class represents the hydrogen and helium
     recombination emission (Case B lines plus the associated nebular continuum) of ionized gas
@@ -103,7 +103,7 @@
     for HI and HeII only, since the He I map carries no level numbers), or by a wavelength in
     Ångström (e.g. "HeI 5876"), in which case the line of that species whose map wavelength (vacuum
     for H I and He II, conventional air label for He I) is nearest to the given value within 0.2
-    per cent is selected.
+    percent is selected.
 
     <b>Resource pack</b>
 
@@ -199,21 +199,33 @@ public:
     //======================== Data Members =======================
 
 private:
-    // aggregated Case B emissivity cube Emis(line, T, ne) per species: [0] H I, [1] He I, [2] He II
-    StoredTable<3> _cube[3];
+    // precomputed Case B log-emissivity table for the selected lines of one species: [0] H I, [1] He I, [2] He II
+    struct SpeciesCube
+    {
+        size_t numLines{0};
+        size_t numT{0};
+        size_t numNe{0};
+        bool allPositive{true};
+        vector<double> tAxis;
+        vector<double> logTAxis;
+        vector<double> neAxis;
+        vector<double> logNeAxis;
+        vector<double> logEmis;  // layout: ((iT * numNe + iNe) * numLines) + localIndex
+    };
+    std::array<SpeciesCube, 3> _speciesCubes;
 
-    // one cached entry per recombination line
+    // one cached entry per selected recombination line, sorted by ascending wavelength
     struct RecombLine
     {
-        int cubeId;         // 0 = H I, 1 = He I, 2 = He II
-        int lineIndex;      // 1-based line index into the cube
-        double wavelength;  // vacuum rest-frame wavelength [m]
-        double mass;        // emitting-atom mass for thermal broadening [kg]
-        int ionFamily;      // 0 = H+, 1 = He+, 2 = He2+
+        size_t cubeId{0};       // 0 = H I, 1 = He I, 2 = He II
+        int lineIndex{0};       // 1-based line index into the resource cube
+        size_t localIndex{0};   // 0-based index within _speciesCubes[cubeId]
+        double wavelength{0.};  // vacuum rest-frame wavelength [m]
+        size_t ionFamily{0};    // 0 = H+, 1 = He+, 2 = He2+
     };
     vector<RecombLine> _lines;
 };
 
-//////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////
 
 #endif

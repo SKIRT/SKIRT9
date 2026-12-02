@@ -11,29 +11,29 @@
 #include "MaterialState.hpp"
 #include "SnapshotParameter.hpp"
 #include "StringUtils.hpp"
+#include <array>
 
 ////////////////////////////////////////////////////////////////////
 
 namespace
 {
     // indices for custom state variables
-    constexpr int NUMBER_HII = 0;
-    constexpr int NUMBER_HEII = 1;
-    constexpr int NUMBER_HEIII = 2;
+    constexpr int indexHII = 0;
+    constexpr int indexHeII = 1;
+    constexpr int indexHeIII = 2;
+    constexpr int indexFirstMetalIon = 3;
 
-    // solar composition of Asplund et al. (2009): metallicity, and atomic number and log number
-    // abundance (12 + log n_X/n_H) of the supported metals
-    constexpr double solarMetallicity = 0.0134;
+    // supported metal elements (Li to Zn, 3 <= Z <= 30)
     struct Element
     {
-        const char* symbol;
-        int atomicNumber;
-        double logEps;
+        const char* symbol{nullptr};
+        int atomicNumber{0};
     };
-    const Element solarElements[] = {{"C", 6, 8.43},   {"N", 7, 7.83},   {"O", 8, 8.69},   {"Ne", 10, 7.93},
-                                     {"Na", 11, 6.24}, {"Mg", 12, 7.60}, {"Al", 13, 6.45}, {"Si", 14, 7.51},
-                                     {"S", 16, 7.12},  {"Cl", 17, 5.50}, {"Ar", 18, 6.40}, {"K", 19, 5.03},
-                                     {"Ca", 20, 6.34}, {"Fe", 26, 7.50}, {"Ni", 28, 6.22}};
+    constexpr std::array<Element, 28> supportedElements = {
+        {{"Li", 3},  {"Be", 4},  {"B", 5},   {"C", 6},   {"N", 7},   {"O", 8},   {"F", 9},
+         {"Ne", 10}, {"Na", 11}, {"Mg", 12}, {"Al", 13}, {"Si", 14}, {"P", 15},  {"S", 16},
+         {"Cl", 17}, {"Ar", 18}, {"K", 19},  {"Ca", 20}, {"Sc", 21}, {"Ti", 22}, {"V", 23},
+         {"Cr", 24}, {"Mn", 25}, {"Fe", 26}, {"Co", 27}, {"Ni", 28}, {"Cu", 29}, {"Zn", 30}}};
 
     // unit conversions between SI and the cgs units used by GasContinuumEmission
     constexpr double perCm3 = 1e-6;  // number density [1/m3] -> [1/cm3]
@@ -64,10 +64,14 @@ namespace
 
 void FreeFreeGasMix::setupSelfBefore()
 {
+    static_assert(maxIonCharge == GasContinuumEmission::maxCharge, "maxIonCharge must match GasContinuumEmission");
+
     EmittingGasMix::setupSelfBefore();
 
     if (minEmissionWavelength() >= maxEmissionWavelength())
         throw FATALERROR("The minimum emission wavelength should be smaller than the maximum emission wavelength");
+
+    _maxCharge = includeHelium() ? 2 : 1;
 
     // parse the metal ion specification
     for (string entry : StringUtils::split(metalIons(), ","))
@@ -75,27 +79,14 @@ void FreeFreeGasMix::setupSelfBefore()
         entry = StringUtils::squeeze(entry);
         if (entry.empty()) continue;
 
-        // split off the optional fraction
-        double fraction = 1.;
-        auto parts = StringUtils::split(entry, ":");
-        if (parts.size() > 2) throw FATALERROR("Invalid metal ion specification: '" + entry + "'");
-        if (parts.size() == 2)
-        {
-            bool ok;
-            fraction = StringUtils::toDouble(StringUtils::squeeze(parts[1]), &ok);
-            if (!ok || fraction < 0. || fraction > 1.)
-                throw FATALERROR("Invalid ionization fraction in metal ion specification: '" + entry + "'");
-        }
-        string ion = StringUtils::squeeze(parts[0]);
-
         // split the ion into element symbol and charge
         size_t n = 0;
-        while (n < ion.size() && std::isalpha(static_cast<unsigned char>(ion[n]))) ++n;
-        string symbol = ion.substr(0, n);
-        string charge = ion.substr(n);
+        while (n < entry.size() && std::isalpha(static_cast<unsigned char>(entry[n]))) ++n;
+        string symbol = entry.substr(0, n);
+        string charge = entry.substr(n);
         int q = 0;
         if (!charge.empty() && charge.find_first_not_of('+') == string::npos)
-            q = charge.size();
+            q = static_cast<int>(charge.size());
         else if (charge.size() >= 2 && charge.back() == '+'
                  && charge.find_first_not_of("0123456789") == charge.size() - 1)
             q = std::stoi(charge.substr(0, charge.size() - 1));
@@ -103,21 +94,31 @@ void FreeFreeGasMix::setupSelfBefore()
             throw FATALERROR("Invalid ion charge in metal ion specification: '" + entry + "'");
 
         const Element* element = nullptr;
-        for (const auto& el : solarElements)
+        for (const auto& el : supportedElements)
             if (symbol == el.symbol) element = &el;
         if (!element) throw FATALERROR("Unsupported element in metal ion specification: '" + entry + "'");
         if (q < 1 || q > element->atomicNumber)
             throw FATALERROR("Invalid ion charge in metal ion specification: '" + entry + "'");
 
-        _metalIonList.push_back({q, fraction * std::pow(10., element->logEps - 12.) / solarMetallicity});
+        string canonicalName = symbol + (q == 1 ? "+" : std::to_string(q) + "+");
+        for (const auto& existing : _metalIonList)
+            if (existing.name == canonicalName)
+                throw FATALERROR("Duplicate metal ion in specification: '" + canonicalName + "'");
+
+        _metalIonList.push_back({canonicalName, q});
+        _maxCharge = max(_maxCharge, q);
     }
 
+    if (!defaultMetalIonRatios().empty() && defaultMetalIonRatios().size() != _metalIonList.size())
+        throw FATALERROR("The number of default metal ion ratios must match the number of configured metal ions");
+
     // construct the logarithmic emission wavelength grid
-    int n = numEmissionWavelengths();
+    size_t n = static_cast<size_t>(numEmissionWavelengths());
     double logMin = std::log10(minEmissionWavelength());
     double logMax = std::log10(maxEmissionWavelength());
     Array lambdav(n);
-    for (int i = 0; i != n; ++i) lambdav[i] = std::pow(10., logMin + (logMax - logMin) * i / (n - 1));
+    for (size_t i = 0; i != n; ++i)
+        lambdav[i] = std::pow(10., logMin + (logMax - logMin) * static_cast<double>(i) / static_cast<double>(n - 1));
     _emissionWLG = new FreeFreeWavelengthGrid(lambdav);
     addChild(_emissionWLG);
     _emissionWLG->setup();  // set up now, because the wavelength bias distribution may need it during its setup
@@ -141,48 +142,66 @@ bool FreeFreeGasMix::hasContinuumEmission() const
 
 vector<SnapshotParameter> FreeFreeGasMix::parameterInfo() const
 {
-    return {
+    vector<SnapshotParameter> result{
         SnapshotParameter::custom("ionized hydrogen number density", "numbervolumedensity", "1/cm3"),
         SnapshotParameter::custom("singly ionized helium number density", "numbervolumedensity", "1/cm3"),
         SnapshotParameter::custom("doubly ionized helium number density", "numbervolumedensity", "1/cm3"),
     };
+    for (const auto& mi : _metalIonList)
+        result.push_back(SnapshotParameter::custom(mi.name + " number density", "numbervolumedensity", "1/cm3"));
+    return result;
 }
 
 ////////////////////////////////////////////////////////////////////
 
 vector<StateVariable> FreeFreeGasMix::specificStateVariableInfo() const
 {
-    return vector<StateVariable>{
-        StateVariable::numberDensity(),
-        StateVariable::metallicity(),
-        StateVariable::temperature(),
-        StateVariable::custom(NUMBER_HII, "ionized hydrogen number density", "numbervolumedensity"),
-        StateVariable::custom(NUMBER_HEII, "singly ionized helium number density", "numbervolumedensity"),
-        StateVariable::custom(NUMBER_HEIII, "doubly ionized helium number density", "numbervolumedensity")};
+    vector<StateVariable> result{
+        StateVariable::numberDensity(), StateVariable::temperature(),
+        StateVariable::custom(indexHII, "ionized hydrogen number density", "numbervolumedensity"),
+        StateVariable::custom(indexHeII, "singly ionized helium number density", "numbervolumedensity"),
+        StateVariable::custom(indexHeIII, "doubly ionized helium number density", "numbervolumedensity")};
+    int numMetalIons = static_cast<int>(_metalIonList.size());
+    for (int k = 0; k != numMetalIons; ++k)
+        result.push_back(StateVariable::custom(indexFirstMetalIon + k, _metalIonList[k].name + " number density",
+                                               "numbervolumedensity"));
+    return result;
 }
 
 ////////////////////////////////////////////////////////////////////
 
-void FreeFreeGasMix::initializeSpecificState(MaterialState* state, double metallicity, double temperature,
+void FreeFreeGasMix::initializeSpecificState(MaterialState* state, double /*metallicity*/, double temperature,
                                              const Array& params) const
 {
     // leave the properties at zero if the cell does not contain any material for this component
     if (state->numberDensity() > 0.)
     {
-        // if no value was imported, use the default value
-        state->setMetallicity(metallicity >= 0. ? metallicity : defaultMetallicity());
+        // if no temperature was imported, use the default value
         state->setTemperature(temperature > 0. ? temperature : defaultTemperature());
 
-        // if no ion densities were imported, assume fully ionized hydrogen
-        if (params.size() >= 3)
+        int numMetalIons = static_cast<int>(_metalIonList.size());
+
+        // if ion densities were imported, copy them; otherwise assume a geometric medium with n(H+) = n_e
+        if (params.size())
         {
-            state->setCustom(NUMBER_HII, max(0., params[0]));
-            state->setCustom(NUMBER_HEII, max(0., params[1]));
-            state->setCustom(NUMBER_HEIII, max(0., params[2]));
+            state->setCustom(indexHII, max(0., params[0]));
+            state->setCustom(indexHeII, max(0., params[1]));
+            state->setCustom(indexHeIII, max(0., params[2]));
+            for (int k = 0; k != numMetalIons; ++k) state->setCustom(indexFirstMetalIon + k, max(0., params[3 + k]));
         }
         else
         {
-            state->setCustom(NUMBER_HII, state->numberDensity());
+            double nHII = state->numberDensity();
+            state->setCustom(indexHII, nHII);
+            if (numMetalIons)
+            {
+                const auto& ratios = defaultMetalIonRatios();
+                if (static_cast<int>(ratios.size()) != numMetalIons)
+                    throw FATALERROR("A geometric medium with metal ions requires defaultMetalIonRatios matching "
+                                     "metalIons");
+                for (int k = 0; k != numMetalIons; ++k)
+                    state->setCustom(indexFirstMetalIon + k, max(0., nHII * ratios[k]));
+            }
         }
     }
 }
@@ -196,35 +215,83 @@ double FreeFreeGasMix::mass() const
 
 ////////////////////////////////////////////////////////////////////
 
-double FreeFreeGasMix::freeFreeLuminosity(double lambda, double T, double Z, double ne, double nHII, double nHeII,
-                                          double nHeIII, double V) const
+int FreeFreeGasMix::collectIonDensitiesByCharge(double nHII, double nHeII, double nHeIII, const MaterialState* state,
+                                                std::array<double, maxIonCharge + 1>& nByCharge) const
 {
-    if (T <= 0. || ne <= 0. || V <= 0.) return 0.;
+    for (int z = 1; z <= _maxCharge; ++z) nByCharge[static_cast<size_t>(z)] = 0.;
+    int maxActiveZ = 0;
 
-    // convert to the cgs units used by GasContinuumEmission
-    double ne_cgs = ne * perCm3;
-    double V_cgs = V * cm3;
-
-    // ionized hydrogen
-    double L = GasContinuumEmission::freeFreeLuminosity(lambda, T, ne_cgs, 1, nHII * perCm3, V_cgs);
-
-    // ionized helium
+    if (nHII > 0.)
+    {
+        nByCharge[1] += nHII;
+        maxActiveZ = 1;
+    }
     if (includeHelium())
-        L += GasContinuumEmission::freeFreeLuminosity(lambda, T, ne_cgs, 1, nHeII * perCm3, V_cgs)
-             + GasContinuumEmission::freeFreeLuminosity(lambda, T, ne_cgs, 2, nHeIII * perCm3, V_cgs);
+    {
+        if (nHeII > 0.)
+        {
+            nByCharge[1] += nHeII;
+            if (maxActiveZ < 1) maxActiveZ = 1;
+        }
+        if (nHeIII > 0.)
+        {
+            nByCharge[2] += nHeIII;
+            if (maxActiveZ < 2) maxActiveZ = 2;
+        }
+    }
 
-    // metal ions, assumed to be co-spatial with the ionized hydrogen
-    if (Z > 0.)
-        for (const auto& mi : _metalIonList)
-            L += GasContinuumEmission::freeFreeLuminosity(lambda, T, ne_cgs, mi.charge,
-                                                          Z * mi.abundance * nHII * perCm3, V_cgs);
-    return L;
+    int numMetalIons = static_cast<int>(_metalIonList.size());
+    if (state)
+    {
+        for (int k = 0; k != numMetalIons; ++k)
+        {
+            double nIon = state->custom(indexFirstMetalIon + k);
+            if (nIon > 0.)
+            {
+                int z = _metalIonList[k].charge;
+                nByCharge[static_cast<size_t>(z)] += nIon;
+                if (z > maxActiveZ) maxActiveZ = z;
+            }
+        }
+    }
+    else if (nHII > 0.)
+    {
+        const auto& ratios = defaultMetalIonRatios();
+        int numRatios = min(numMetalIons, static_cast<int>(ratios.size()));
+        for (int k = 0; k != numRatios; ++k)
+        {
+            double nIon = nHII * ratios[k];
+            if (nIon > 0.)
+            {
+                int z = _metalIonList[k].charge;
+                nByCharge[static_cast<size_t>(z)] += nIon;
+                if (z > maxActiveZ) maxActiveZ = z;
+            }
+        }
+    }
+
+    for (int z = 1; z <= maxActiveZ; ++z) nByCharge[static_cast<size_t>(z)] *= perCm3;
+    return maxActiveZ;
 }
 
 ////////////////////////////////////////////////////////////////////
 
-double FreeFreeGasMix::freeFreeOpacity(double lambda, double T, double Z, double ne, double nHII, double nHeII,
-                                       double nHeIII) const
+double FreeFreeGasMix::freeFreeLuminosity(double lambda, double T, double ne, double nHII, double nHeII, double nHeIII,
+                                          const MaterialState* state, double V) const
+{
+    if (T <= 0. || ne <= 0. || V <= 0.) return 0.;
+
+    std::array<double, maxIonCharge + 1> nByCharge;
+    int maxActiveZ = collectIonDensitiesByCharge(nHII, nHeII, nHeIII, state, nByCharge);
+    if (maxActiveZ == 0) return 0.;
+
+    return GasContinuumEmission::freeFreeLuminosityMultiZ(lambda, T, ne * perCm3, nByCharge, maxActiveZ, V * cm3);
+}
+
+////////////////////////////////////////////////////////////////////
+
+double FreeFreeGasMix::freeFreeOpacity(double lambda, double T, double ne, double nHII, double nHeII, double nHeIII,
+                                       const MaterialState* state) const
 {
     if (T <= 0. || ne <= 0.) return 0.;
 
@@ -233,7 +300,7 @@ double FreeFreeGasMix::freeFreeOpacity(double lambda, double T, double Z, double
     if (u > 600.) return 0.;
 
     // free-free emissivity per unit volume, wavelength and solid angle [W/m3/m/sr]
-    double j = freeFreeLuminosity(lambda, T, Z, ne, nHII, nHeII, nHeIII, 1.) / (4. * M_PI);
+    double j = freeFreeLuminosity(lambda, T, ne, nHII, nHeII, nHeIII, state, 1.) / (4. * M_PI);
     if (j <= 0.) return 0.;
 
     // Planck function [W/m2/m/sr]; use expm1 for accuracy in the Rayleigh-Jeans regime
@@ -249,9 +316,9 @@ double FreeFreeGasMix::freeFreeOpacity(double lambda, double T, double Z, double
 
 double FreeFreeGasMix::sectionAbs(double lambda) const
 {
-    // fully ionized hydrogen at the reference density and the default temperature and metallicity
+    // fully ionized hydrogen at the reference density and the default temperature (plus any default metal ion ratios)
     double n = referenceDensity;
-    return freeFreeOpacity(lambda, defaultTemperature(), defaultMetallicity(), n, n, 0., 0.) / n;
+    return freeFreeOpacity(lambda, defaultTemperature(), n, n, 0., 0., nullptr) / n;
 }
 
 ////////////////////////////////////////////////////////////////////
@@ -274,8 +341,8 @@ double FreeFreeGasMix::opacityAbs(double lambda, const MaterialState* state, con
 {
     double ne = state->numberDensity();
     if (ne <= 0.) return 0.;
-    return freeFreeOpacity(lambda, state->temperature(), state->metallicity(), ne, state->custom(NUMBER_HII),
-                           state->custom(NUMBER_HEII), state->custom(NUMBER_HEIII));
+    return freeFreeOpacity(lambda, state->temperature(), ne, state->custom(indexHII), state->custom(indexHeII),
+                           state->custom(indexHeIII), state);
 }
 
 ////////////////////////////////////////////////////////////////////
@@ -304,21 +371,18 @@ DisjointWavelengthGrid* FreeFreeGasMix::emissionWavelengthGrid() const
 Array FreeFreeGasMix::emissionSpectrum(const MaterialState* state, const Array& /*Jv*/) const
 {
     const Array& lambdav = _emissionWLG->lambdav();
-    int n = lambdav.size();
-    Array Lv(n);
-
     double ne = state->numberDensity();
-    if (ne <= 0.) return Lv;
-
     double T = state->temperature();
-    double Z = state->metallicity();
-    double nHII = state->custom(NUMBER_HII);
-    double nHeII = state->custom(NUMBER_HEII);
-    double nHeIII = state->custom(NUMBER_HEIII);
     double V = state->volume();
+    if (ne <= 0. || T <= 0. || V <= 0.) return Array(lambdav.size());
 
-    for (int i = 0; i != n; ++i) Lv[i] = freeFreeLuminosity(lambdav[i], T, Z, ne, nHII, nHeII, nHeIII, V);
-    return Lv;
+    std::array<double, maxIonCharge + 1> nByCharge;
+    int maxActiveZ = collectIonDensitiesByCharge(state->custom(indexHII), state->custom(indexHeII),
+                                                 state->custom(indexHeIII), state, nByCharge);
+    if (maxActiveZ == 0) return Array(lambdav.size());
+
+    return GasContinuumEmission::freeFreeLuminositySpectrumMultiZ(lambdav, T, ne * perCm3, nByCharge, maxActiveZ,
+                                                                  V * cm3);
 }
 
 ////////////////////////////////////////////////////////////////////
