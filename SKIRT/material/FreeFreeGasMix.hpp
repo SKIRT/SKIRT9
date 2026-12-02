@@ -13,17 +13,16 @@
 
 /** The FreeFreeGasMix class describes the free-free (thermal bremsstrahlung) emission and
     absorption of an ionized gas whose state (electron density, temperature and ion densities) is
-    provided directly, rather than solved for. The free-free emission is launched
-    as secondary continuum emission, and the corresponding free-free absorption (including
-    self-absorption of the free-free emission itself) is included in the medium opacity. Launching
-    the secondary free-free emission requires a simulation mode that includes gas emission (\em
-    GasEmission or \em DustAndGasEmission); because the medium state does not depend on the
-    radiation field, \em iteratePrimaryEmission and \em iterateSecondaryEmission can be disabled
-    unless another medium component requires iteration.
+    provided directly. The free-free emission is launched as secondary continuum emission, and
+    the corresponding free-free absorption (including self-absorption of the free-free emission
+    itself) is included in the medium opacity.
 
-    <b>Intended use</b>
-
-    This material mix is designed to be combined with a primary source using the
+    <b>Configuring the simulation</b>
+    Launching the secondary free-free emission requires a simulation mode that includes gas
+    emission (\em GasEmission or \em DustAndGasEmission); because the medium state does not depend
+    on the radiation field, \em iteratePrimaryEmission and \em iterateSecondaryEmission can be
+    disabled unless another medium component requires iteration.
+    Additionally, FreeFreeGasMix class is designed to be combined with a primary source using the
     RecombinationSEDFamily with its \em includeFreeFree flag turned off. The primary source then
     emits the hydrogen and helium recombination lines and the free-bound and two-photon continua,
     while this medium emits the free-free continuum, including the contribution of metal ions, as
@@ -32,14 +31,13 @@
     property of the imported source and medium to select the relevant columns by name.
 
     <b>Medium state</b>
-
     The number density of the medium component is interpreted as the electron number density
     \f$n_\mathrm{e}\f$; the mass of a material entity is taken to be the proton mass. An imported
     medium component should therefore be configured to import number density (\em massType =
     NumberDensity, default unit \f$\mathrm{cm^{-3}}\f$) rather than mass or mass density, supplying
     \f$n_\mathrm{e}\f$ in its density column. The gas temperature \f$T\f$ is obtained from the
     temperature column of an imported medium component if the \em importTemperature flag is
-    enabled; otherwise the default value configured for this material mix is used. In addition, an
+    enabled.Ootherwise the default value configured for this material mix is used. In addition, an
     imported medium component must always provide the following custom parameters (in this order
     and with these default units, unless overridden by column headers):
 
@@ -74,21 +72,6 @@
     hc/(\lambda k_\mathrm{B} T)\f$), clamping outside that grid; see the GasContinuumEmission
     class.
 
-    <b>Selecting the ion species</b>
-
-    By default, only H\f$^+\f$ (\f$Z_i=1\f$, density \f$n(\mathrm{H^+})\f$) is included. When
-    the \em includeHelium flag is turned on, He\f$^+\f$ (\f$Z_i=1\f$) and He\f$^{2+}\f$
-    (\f$Z_i=2\f$) are added using the imported ion densities. Metal ions are added through the
-    \em metalIons string, a comma-separated list of distinct ion names of the form
-    "element charge", for example "O2+, O+, N+, Ne2+, S+, S2+". The charge is written as an
-    optional integer followed by a plus sign ("O2+", "N+") or as a series of plus signs ("O++"),
-    up to the atomic number of the element (all elements from Li to Zn, \f$3 \le Z \le 30\f$, are
-    supported). For an imported medium, each listed metal ion adds a corresponding number density
-    column \f$n(X^{q+})\f$ (with column description e.g. "O2+ number density"); for a geometric
-    medium, the number density of each listed metal ion is obtained by multiplying
-    \f$n(\mathrm{H^+})\f$ by the corresponding entry in \em defaultMetalIonRatios. The electrons
-    released by helium and the metals are assumed to be included in the imported electron density.
-
     <b>Free-free absorption</b>
 
     Assuming local thermodynamic equilibrium for the thermal electrons, the net free-free
@@ -106,13 +89,28 @@
     Scattering is not included; electron scattering can be added through a separate medium
     component with an ElectronMix if needed.
 
+    <b>Selecting the ion species</b>
+
+    By default, only H\f$^+\f$ (\f$Z_i=1\f$, density \f$n(\mathrm{H^+})\f$) is included. When
+    the \em includeHelium flag is turned on, He\f$^+\f$ (\f$Z_i=1\f$) and He\f$^{2+}\f$
+    (\f$Z_i=2\f$) are added using the imported ion densities. Metal ions are added through the
+    \em metalIons string, a comma-separated list of distinct ion names of the form
+    "element charge", for example "O2+, O+, N+, Ne2+, S+, S2+". The charge is written as an
+    optional integer followed by a plus sign ("O2+", "N+") or as a series of plus signs ("O++"),
+    up to the atomic number of the element (all elements from Li to Zn, \f$3 \le Z \le 30\f$, are
+    supported). For an imported medium, each listed metal ion adds a corresponding number density
+    column \f$n(X^{q+})\f$ (with column description e.g. "O2+ number density"). For a geometric
+    medium, the number density of each listed metal ion is obtained by multiplying
+    \f$n(\mathrm{H^+})\f$ by the corresponding entry in \em defaultMetalIonRatios. The electrons
+    released by helium and the metals are assumed to be included in the imported electron density.
+
     <b>Emission wavelength grid</b>
 
     Whereas the free-free absorption opacity is evaluated analytically at arbitrary wavelengths,
     the secondary free-free emission spectrum is discretized on a logarithmic wavelength grid
     configured by the \em minEmissionWavelength, \em maxEmissionWavelength and \em
     numEmissionWavelengths properties (default \f$0.0912\,\mu\mathrm{m}\f$ to \f$1\,\mathrm{m}\f$
-    with 300 points; configurable from \f$1\,\mathrm{nm}\f$ to \f$10\,\mathrm{m}\f$). */
+    with 300 points configurable from \f$1\,\mathrm{nm}\f$ to \f$10\,\mathrm{m}\f$). */
 class FreeFreeGasMix : public EmittingGasMix
 {
     ITEM_CONCRETE(FreeFreeGasMix, EmittingGasMix,
