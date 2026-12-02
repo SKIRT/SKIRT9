@@ -104,11 +104,7 @@
     Ångström (e.g. "HeI 5876"), in which case the line of that species whose map wavelength (vacuum
     for H I and He II, conventional air label for He I) is nearest to the given value within 0.2
     percent is selected.
-
-    <b>Resource pack</b>
-
-    The Case B emissivity cubes and line index maps are part of the \c SKIRT9_Resources_AtomsMolecules
-    resource pack (version 9 or later), which is shared with DiffuseIonizedGasMix. */
+     */
 class RecombinationSEDFamily : public SEDFamily
 {
     /** The enumeration type indicating which recombination lines are emitted. */
