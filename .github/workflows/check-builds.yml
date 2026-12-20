@@ -35,7 +35,7 @@ jobs:
     # job name, displayed in the action log
     name: Build using Clang on macOS
     # run this job on the Github-provided runner with a recent macOS version
-    runs-on: macos-14
+    runs-on: macos-26
     # steps that make up this job
     steps:
     # checkout using a recent version of the checkout action
@@ -81,10 +81,11 @@ jobs:
     - name: Configure
       shell: cmd
       run: cmake -B release -DCMAKE_BUILD_TYPE:STRING=Release -DWARNINGS_AS_ERRORS:BOOL=ON -DBUILD_DOX_STYLE:BOOL=ON -DBUILD_SMILE_SHAPES:BOOL=ON -DBUILD_SMILE_TOOL:BOOL=ON -L
-    # perform the actual build (Windows runners have 2 cores)
+    # perform the actual build (Windows runners have 2 cores); the Visual Studio generator ignores CMAKE_BUILD_TYPE
+    # and builds the Debug configuration by default, so the configuration must be specified here
     - name: Build
       shell: cmd
-      run: cd release && cmake --build . -j 2
+      run: cd release && cmake --build . --config Release -j 2
 
   # Intel on Ubuntu
   check_build_intel:
