@@ -119,8 +119,13 @@ protected:
     /** This function returns the mass to be used for weighing the particle with index \f$0\le m
         \le N_\mathrm{ent}-1\f$: the effective mass held by the compact particle representation if
         a density policy has been set; otherwise the current mass if it is being imported;
-        otherwise the initial mass if it is being imported; otherwise 1. If the index is out of
-        range, the behavior is undefined. */
+        otherwise the initial mass if it is being imported; otherwise 1.
+
+        This mass is divided by the particle's effective volume \f$h^3\f$, where \f$h\f$ is the
+        smoothing length, because the kernel value provided by the getEntities() function does not
+        include this normalization factor. As a result, the product of both is the contribution of
+        the particle to the density at the given position. If the index is out of range, or if the
+        search data structures were not created, the behavior is undefined. */
     double massForAveraging(int m) const override;
 
 public:
