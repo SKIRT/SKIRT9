@@ -1327,13 +1327,8 @@ Array DiffuseIonizedGasMix::emissionSpectrum(const MaterialState* state, const A
     double nHeIII = nH * yHe * result.ionFracs[PhotoIonizationSolver::stageOffset[1] + 2];  // HeIII
 
     // Continuum emission (free-bound + free-free + two-photon)
-    const Array& lambdav = _emissionWavelengthGrid->lambdav();
-    for (int i = 0; i < numWavelengths; i++)
-    {
-        emission[i] = GasContinuumEmission::continuumLuminosity(lambdav[i], T, ne, nHII, nHeII, nHeIII, V_cm3);
-    }
-
-    return emission;
+    return GasContinuumEmission::continuumLuminositySpectrum(_emissionWavelengthGrid->lambdav(), T, ne, nHII, nHeII,
+                                                             nHeIII, V_cm3);
 }
 
 ////////////////////////////////////////////////////////////////////
