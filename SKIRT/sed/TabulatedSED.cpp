@@ -52,8 +52,9 @@ double TabulatedSED::specificLuminosity(double wavelength) const
 
 void TabulatedSED::specificLuminosityArray(Array& lambdav, Array& pv, const Range& wavelengthRange) const
 {
-    Array Pv;  // the contents of this array is not used, so this could be optimized if needed
-    NR::cdf<NR::interpolateLogLog>(lambdav, pv, Pv, _inlambdav, _inpv, wavelengthRange);
+    Array Pv;  // the contents of this array is not used
+    double norm = NR::cdf<NR::interpolateLogLog>(lambdav, pv, Pv, _inlambdav, _inpv, wavelengthRange);
+    pv *= norm;
 }
 
 //////////////////////////////////////////////////////////////////////

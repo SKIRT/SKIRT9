@@ -31,6 +31,8 @@ public:
 
     /** This function returns the normalized specific luminosity \f$L_\lambda\f$ (i.e. radiative
         power per unit of wavelength) at a number of wavelength points within the specified
+        wavelength range. The returned specific luminosities retain the normalization of the %SED
+        over its normalization wavelength range; they are not renormalized over the specified
         wavelength range. The number of points returned is implementation-dependent and usually
         matches the internal tabular representation of the %SED. The minimum and maximum
         wavelengths in the specified range may or may not be included in the returned result if
