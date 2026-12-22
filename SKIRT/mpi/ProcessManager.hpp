@@ -137,18 +137,11 @@ public:
         call this function for the communication to proceed. If there is only one process, or if
         the array has zero size, the function does nothing.
 
-        If the \em wait argument is true, this function causes the processes to block until all
-        other processes have invoked it as well. This is important in case the sumToRoot() call may
-        be followed by a sequence of master-slave chunk requests without an intervening call to
-        wait(). Indeed, because nonroot processes do not receive any data in this function, if the
-        MPI implementation buffers the involved send operations, the sumToRoot() function may
-        return in nonroot processes before the root process calls it. This causes problems in case
-        the sumToRoot() call is followed by a sequence of master-slave chunk requests, because the
-        nonroot process might steal a (terminating empty) chunk from the previous sequence,
-        stalling some other non-root process indefinitely. In practice, this means \em wait should
-        be set to true when sumToRoot() is called from probes and can be left to false when it is
-        called from instruments. */
-    static void sumToRoot(Array& arr, bool wait = false);
+        Because the other processes do not receive the result, this function should be used only if
+        the result is needed in the root process alone, for example to write it to a file, and not
+        if it serves as input for a calculation that is distributed over the processes. For the same
+        reason, the function may return in the other processes before the root process calls it. */
+    static void sumToRoot(Array& arr);
 
     /** This function broadcasts a separate sequence of floating point values from each process to
         the other processes. The chunk of data to be sent by the calling process must be generated

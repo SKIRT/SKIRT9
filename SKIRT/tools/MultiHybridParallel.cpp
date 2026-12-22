@@ -100,6 +100,10 @@ void MultiHybridParallel::call(size_t maxIndex, std::function<void(size_t, size_
         // wait for our child threads to finish as well
         waitForThreads();
     }
+
+    // Wait for the other processes to finish this call, so that none of them can request a chunk for the next call
+    // while the root process is still serving chunks for this one
+    ProcessManager::wait();
 }
 
 ////////////////////////////////////////////////////////////////////

@@ -8,6 +8,7 @@
 #include "Indices.hpp"
 #include "LockFree.hpp"
 #include "PhotonPacket.hpp"
+#include "ProcessManager.hpp"
 #include "SecondarySourceSystem.hpp"
 #include "SourceSystem.hpp"
 #include "TextOutFile.hpp"
@@ -69,6 +70,10 @@ void LaunchedPacketsProbe::probe()
     int numWavelengths = _primaryCounts.size(1);
     int numPrimarySources = _primaryCounts.size(0);
     int numSecondarySources = _secondaryCounts.size(0);
+
+    // accumulate the packet counts of all processes in the root process
+    ProcessManager::sumToRoot(_primaryCounts.data());
+    ProcessManager::sumToRoot(_secondaryCounts.data());
 
     // create a text file and add the columns
     TextOutFile file(this, itemName() + "_launchedpackets", "photon packets launched by primary sources");

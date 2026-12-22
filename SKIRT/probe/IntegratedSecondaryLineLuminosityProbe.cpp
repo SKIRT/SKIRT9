@@ -48,7 +48,7 @@ void IntegratedSecondaryLineLuminosityProbe::probe()
                             for (int k = 0; k != numLines; ++k) LockFree::add(perLineLum[k], spectrum[k]);
                         }
                     });
-                ProcessManager::sumToRoot(perLineLum, true);
+                ProcessManager::sumToRoot(perLineLum);
 
                 // write a text file for this medium component
                 TextOutFile file(this, itemName() + "_integrated_line_luminosities_" + std::to_string(h),
