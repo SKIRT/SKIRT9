@@ -105,7 +105,7 @@ void ParallelProjectionForm::writeQuantity(const ProbeFormBridge* bridge) const
             log->infoIfElapsed(progress, 1);
         }
     });
-    ProcessManager::sumToRoot(vvv.data(), true);
+    ProcessManager::sumToRoot(vvv.data());
 
     // write the file
     auto units = bridge->units();

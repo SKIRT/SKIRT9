@@ -105,7 +105,8 @@ void ImportedSourceLuminosityProbe::probeImportedSources(const vector<const Impo
         }
     };
 
-    // when convolving, precompute the luminosities for all entities
+    // when convolving, precompute the luminosities for all entities;
+    // all processes need the result, because some of the probe forms distribute their calculations over the processes
     ArrayTable<3> storedLuminosities;  // indexed on wavelength, source, entity
     if (convolve())
     {
@@ -150,7 +151,7 @@ void ImportedSourceLuminosityProbe::probeImportedSources(const vector<const Impo
                         numIndices -= currentChunkSize;
                     }
                 });
-                ProcessManager::sumToRoot(storedLuminosities(ell, h), true);
+                ProcessManager::sumToAll(storedLuminosities(ell, h));
             }
         }
     }
